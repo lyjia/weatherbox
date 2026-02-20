@@ -29,7 +29,11 @@ module Weatherbox
           { label: "NYC", timezone: "America/New_York" },
           { label: "London", timezone: "Europe/London" },
           { label: "Tokyo", timezone: "Asia/Tokyo" }
-        ]
+        ],
+        google_calendar_id: nil,
+        google_calendar_api_key: nil,
+        google_service_account_file: nil,
+        update_interval_minutes: 5
       }
     }.freeze
 

@@ -1,23 +1,29 @@
 /**
  * Calendar and clock panel web component.
  * Shows current time, world clocks for configured timezones,
- * and a calendar placeholder (Google Calendar integration requires OAuth setup).
+ * a monthly calendar grid, and upcoming Google Calendar events.
  */
 class CalendarPanel extends HTMLElement {
+  static EVENTS_REFRESH_MS = 5 * 60 * 1000; // 5 minutes
+
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
     this._clockInterval = null;
+    this._eventsInterval = null;
     this._currentDay = new Date().getDate();
+    this._eventData = null;
   }
 
   connectedCallback() {
     this._render();
     this._startClock();
+    this._loadEvents();
   }
 
   disconnectedCallback() {
     this._stopClock();
+    this._stopEventsRefresh();
   }
 
   get settings() {
@@ -39,6 +45,13 @@ class CalendarPanel extends HTMLElement {
     if (this._clockInterval) {
       clearInterval(this._clockInterval);
       this._clockInterval = null;
+    }
+  }
+
+  _stopEventsRefresh() {
+    if (this._eventsInterval) {
+      clearInterval(this._eventsInterval);
+      this._eventsInterval = null;
     }
   }
 
@@ -100,9 +113,142 @@ class CalendarPanel extends HTMLElement {
     });
   }
 
+  // Fetches events from the API and updates just the events DOM section.
+  _loadEvents() {
+    const calendarId = this.settings.calendar?.google_calendar_id;
+    if (!calendarId) return; // Not configured; keep placeholder
+
+    this._fetchEvents();
+    this._eventsInterval = setInterval(
+      () => this._fetchEvents(),
+      CalendarPanel.EVENTS_REFRESH_MS
+    );
+  }
+
+  _fetchEvents() {
+    fetch("/api/calendar")
+      .then((res) => {
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then((data) => {
+        if (!data) return;
+        this._eventData = data;
+        this._renderEvents();
+      })
+      .catch(() => {
+        // Silently keep existing content on network failure
+      });
+  }
+
+  // Updates only the events container without re-rendering the full panel.
+  _renderEvents() {
+    const container = this.shadowRoot.getElementById("events-content");
+    if (!container || !this._eventData) return;
+
+    const { events, colors } = this._eventData;
+
+    if (!events || events.length === 0) {
+      container.innerHTML = `<div class="events-empty">No upcoming events</div>`;
+      return;
+    }
+
+    const grouped = this._groupEventsByDay(events);
+    const html = grouped
+      .map(
+        (group) => `
+      <div class="day-group">
+        <div class="day-header">${group.label}</div>
+        ${group.events
+          .map((evt) => {
+            const bg = this._eventColor(evt.color_id, colors);
+            const timeStr = evt.all_day
+              ? "All day"
+              : this._formatTimeRange(evt.start, evt.end);
+            return `
+            <div class="event-row">
+              <span class="event-color" style="background:${bg}"></span>
+              <span class="event-time">${timeStr}</span>
+              <span class="event-title">${this._escapeHtml(evt.summary)}</span>
+            </div>`;
+          })
+          .join("")}
+      </div>`
+      )
+      .join("");
+
+    container.innerHTML = html;
+  }
+
+  // Groups events by calendar day and assigns human-readable day labels.
+  _groupEventsByDay(events) {
+    const now = new Date();
+    const todayStr = this._dateKey(now);
+    const tomorrowStr = this._dateKey(
+      new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+    );
+
+    const groups = new Map();
+    for (const evt of events) {
+      const key = evt.all_day
+        ? evt.start
+        : this._dateKey(new Date(evt.start));
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(evt);
+    }
+
+    return Array.from(groups.entries()).map(([key, evts]) => ({
+      label: this._dayLabel(key, todayStr, tomorrowStr),
+      events: evts,
+    }));
+  }
+
+  // Returns "YYYY-MM-DD" for a Date object.
+  _dateKey(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  // Produces "Today", "Tomorrow", or "Wednesday, Feb 25" style labels.
+  _dayLabel(dateStr, todayStr, tomorrowStr) {
+    if (dateStr === todayStr) return "Today";
+    if (dateStr === tomorrowStr) return "Tomorrow";
+    const d = new Date(dateStr + "T00:00:00");
+    return d.toLocaleDateString([], {
+      weekday: "long",
+      month: "short",
+      day: "numeric",
+    });
+  }
+
+  // Formats a time range like "9:00 AM - 10:00 AM".
+  _formatTimeRange(startStr, endStr) {
+    const fmt = { hour: "numeric", minute: "2-digit", hour12: true };
+    const start = new Date(startStr).toLocaleTimeString([], fmt);
+    const end = new Date(endStr).toLocaleTimeString([], fmt);
+    return `${start} - ${end}`;
+  }
+
+  // Resolves a Google Calendar color ID to a background hex color.
+  _eventColor(colorId, colors) {
+    if (colorId && colors && colors[colorId]) {
+      return colors[colorId].background;
+    }
+    return "var(--wb-accent, #60a5fa)";
+  }
+
+  _escapeHtml(str) {
+    const div = document.createElement("div");
+    div.textContent = str;
+    return div.innerHTML;
+  }
+
   _render() {
     const settings = this.settings;
     const worldClocks = settings.calendar?.world_clocks || [];
+    const calendarConfigured = !!settings.calendar?.google_calendar_id;
 
     // Generate upcoming days for the mini calendar
     const today = new Date();
@@ -160,23 +306,34 @@ class CalendarPanel extends HTMLElement {
 
         <div class="section events-section">
           <div class="section-title">Upcoming Events</div>
-          <div class="events-placeholder">
-            <div class="placeholder-icon">
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                <rect width="18" height="18" x="3" y="4" rx="2" ry="2"/>
-                <line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/>
-                <line x1="3" x2="21" y1="10" y2="10"/>
-                <path d="m9 16 2 2 4-4"/>
-              </svg>
-            </div>
-            <div class="placeholder-text">
-              Google Calendar integration requires OAuth setup.
-              <br>Configure <code>calendar.google_calendar_id</code> in settings.json.
-            </div>
+          <div id="events-content" class="events-scroll">
+            ${
+              calendarConfigured
+                ? `<div class="events-empty">Loading events...</div>`
+                : `<div class="events-placeholder">
+                    <div class="placeholder-icon">
+                      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                        <rect width="18" height="18" x="3" y="4" rx="2" ry="2"/>
+                        <line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/>
+                        <line x1="3" x2="21" y1="10" y2="10"/>
+                        <path d="m9 16 2 2 4-4"/>
+                      </svg>
+                    </div>
+                    <div class="placeholder-text">
+                      Google Calendar integration requires API setup.
+                      <br>Configure <code>calendar.google_calendar_id</code> in settings.json.
+                    </div>
+                  </div>`
+            }
           </div>
         </div>
       </div>
     `;
+
+    // Re-render cached events if available (e.g. after day rollover)
+    if (calendarConfigured && this._eventData) {
+      this._renderEvents();
+    }
   }
 
   _generateCalendarMonth(date) {
@@ -310,6 +467,8 @@ class CalendarPanel extends HTMLElement {
         flex: 1;
         flex-shrink: 1;
         min-width: 0;
+        display: flex;
+        flex-direction: column;
       }
 
       .section-title {
@@ -354,6 +513,67 @@ class CalendarPanel extends HTMLElement {
 
       .cal-day.other-month {
         color: var(--wb-border, #2d3d52);
+      }
+
+      /* Events list */
+      .events-scroll {
+        flex: 1;
+        overflow-y: auto;
+        min-height: 0;
+      }
+
+      .events-empty {
+        font-size: 13px;
+        color: var(--wb-text-muted, #8899aa);
+        padding: 12px;
+        text-align: center;
+      }
+
+      .day-group {
+        margin-bottom: 12px;
+      }
+
+      .day-group:last-child {
+        margin-bottom: 0;
+      }
+
+      .day-header {
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        color: var(--wb-text-muted, #8899aa);
+        margin-bottom: 6px;
+        padding-bottom: 4px;
+        border-bottom: 1px solid var(--wb-border, #2d3d52);
+      }
+
+      .event-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 0;
+        font-size: 13px;
+      }
+
+      .event-color {
+        width: 4px;
+        height: 28px;
+        border-radius: 2px;
+        flex-shrink: 0;
+      }
+
+      .event-time {
+        color: var(--wb-text-muted, #8899aa);
+        font-size: 12px;
+        white-space: nowrap;
+        min-width: 60px;
+      }
+
+      .event-title {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       /* Events placeholder */

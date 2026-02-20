@@ -6,7 +6,7 @@ A wall-mounted kiosk display application that shows weather, maps, and calendar 
 
 - **Weather Panel** - Current conditions, 24-hour hourly forecast, and 10-day daily forecast using the [Open-Meteo API](https://open-meteo.com/) (free, no API key required). Supports multiple locations with condensed views for additional locations.
 - **Map Panel** - Embedded map centered on your location. Uses OpenStreetMap by default; supports Google Maps with traffic overlay when an API key is provided.
-- **Calendar & Clock Panel** - Live clock with configurable world clocks for multiple timezones, plus a monthly calendar view. (Google Calendar integration placeholder - requires OAuth setup.)
+- **Calendar & Clock Panel** - Live clock with configurable world clocks for multiple timezones, monthly calendar view, and Google Calendar integration showing upcoming events for the next 7 days with event colors.
 - **Multi-panel Layout** - Toggle panels via the tab bar. Multiple panels tile vertically with draggable resize handles. Touch-friendly with 44px minimum tap targets.
 - **Dark Theme** - Optimized for 1080p portrait-mode displays.
 
@@ -60,6 +60,10 @@ Settings are grouped by panel under four top-level keys: `global`, `weather`, `m
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `world_clocks` | Array | NYC, London, Tokyo | Timezones for the world clock display. Each has `label` and `timezone` (IANA timezone name). |
+| `google_calendar_id` | String | `null` | Google Calendar ID (typically the calendar's email address). Required for event display. |
+| `google_calendar_api_key` | String | `null` | API key for accessing public Google Calendars. |
+| `google_service_account_file` | String | `null` | Path to a service account credentials JSON file for private calendar access. |
+| `update_interval_minutes` | Integer | `5` | How often to refresh calendar event data (in minutes). |
 
 Example `settings.json`:
 
@@ -87,7 +91,11 @@ Example `settings.json`:
     "world_clocks": [
       { "label": "NYC", "timezone": "America/New_York" },
       { "label": "London", "timezone": "Europe/London" }
-    ]
+    ],
+    "google_calendar_id": null,
+    "google_calendar_api_key": null,
+    "google_service_account_file": null,
+    "update_interval_minutes": 5
   }
 }
 ```
@@ -99,7 +107,28 @@ Example `settings.json`:
 | `GET` | `/api/settings` | Returns current settings |
 | `PATCH` | `/api/settings` | Updates settings (accepts JSON body) |
 | `GET` | `/api/weather` | Returns weather data for all configured locations |
+| `GET` | `/api/calendar` | Returns upcoming Google Calendar events for the next 7 days |
 | `GET` | `/up` | Health check endpoint |
+
+## Google Calendar Setup
+
+Two authentication modes are supported. Choose whichever fits your use case.
+
+### Public Calendar (API Key)
+
+1. Go to the [Google Cloud Console](https://console.cloud.google.com/) and create a project (or use an existing one).
+2. Enable the **Google Calendar API** under APIs & Services.
+3. Create an **API key** under Credentials.
+4. Make sure the calendar you want to display is set to **public** in Google Calendar sharing settings.
+5. Set `calendar.google_calendar_api_key` and `calendar.google_calendar_id` in `settings.json`.
+
+### Private Calendar (Service Account)
+
+1. Go to the [Google Cloud Console](https://console.cloud.google.com/) and create a project (or use an existing one).
+2. Enable the **Google Calendar API** under APIs & Services.
+3. Create a **Service Account** under Credentials and download the JSON key file.
+4. In Google Calendar, share the target calendar with the service account's email address (grant "See all event details" permission).
+5. Set `calendar.google_service_account_file` to the path of the JSON key file and `calendar.google_calendar_id` in `settings.json`.
 
 ## Running Tests
 

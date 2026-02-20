@@ -74,6 +74,19 @@ class Weatherbox::SettingsTest < ActiveSupport::TestCase
     assert settings[:map].key?(:google_maps_api_key)
     assert settings[:map].key?(:zoom)
     assert settings[:calendar].key?(:world_clocks)
+    assert settings[:calendar].key?(:google_calendar_id)
+    assert settings[:calendar].key?(:google_calendar_api_key)
+    assert settings[:calendar].key?(:google_service_account_file)
+    assert settings[:calendar].key?(:update_interval_minutes)
+  end
+
+  test "calendar defaults have expected values for google integration keys" do
+    settings = Weatherbox::Settings.load
+
+    assert_nil settings[:calendar][:google_calendar_id]
+    assert_nil settings[:calendar][:google_calendar_api_key]
+    assert_nil settings[:calendar][:google_service_account_file]
+    assert_equal 5, settings[:calendar][:update_interval_minutes]
   end
 
   test "defaults include expected additional locations" do
