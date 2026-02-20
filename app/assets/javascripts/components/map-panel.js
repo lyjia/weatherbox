@@ -1,8 +1,43 @@
 /**
  * Map panel web component.
  * Displays a map of the local area showing traffic conditions.
- * Uses Google Maps embed (iframe) centered on the configured location.
+ * Uses Google Maps JavaScript API with TrafficLayer when an API key is
+ * configured, otherwise falls back to an OpenStreetMap iframe.
  */
+
+/** Shared promise so the Google Maps script is loaded at most once. */
+let _mapsApiPromise = null;
+
+/**
+ * Loads the Google Maps JavaScript API, returning a promise that resolves
+ * once the API is ready. Subsequent calls return the same promise.
+ */
+function loadGoogleMapsApi(apiKey) {
+  if (_mapsApiPromise) return _mapsApiPromise;
+
+  _mapsApiPromise = new Promise((resolve, reject) => {
+    if (window.google?.maps) {
+      resolve();
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src =
+      `https://maps.googleapis.com/maps/api/js` +
+      `?key=${encodeURIComponent(apiKey)}`;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      _mapsApiPromise = null;
+      reject(new Error("Failed to load Google Maps JavaScript API"));
+    };
+    document.head.appendChild(script);
+  });
+
+  return _mapsApiPromise;
+}
+
 class MapPanel extends HTMLElement {
   constructor() {
     super();
@@ -30,48 +65,6 @@ class MapPanel extends HTMLElement {
     const zoom = settings.map_zoom ?? 10;
     const apiKey = settings.google_maps_api_key;
 
-    let mapContent;
-
-    if (apiKey) {
-      // Use Google Maps Embed API with traffic layer
-      const embedUrl =
-        `https://www.google.com/maps/embed/v1/view` +
-        `?key=${encodeURIComponent(apiKey)}` +
-        `&center=${lat},${lng}` +
-        `&zoom=${zoom}` +
-        `&maptype=roadmap`;
-
-      mapContent = `
-        <iframe
-          class="map-frame"
-          src="${embedUrl}"
-          allowfullscreen
-          loading="lazy"
-          referrerpolicy="no-referrer-when-downgrade">
-        </iframe>
-      `;
-    } else {
-      // Fallback: OpenStreetMap embed (no API key required)
-      const osmUrl =
-        `https://www.openstreetmap.org/export/embed.html` +
-        `?bbox=${lng - 0.5},${lat - 0.3},${lng + 0.5},${lat + 0.3}` +
-        `&layer=mapnik` +
-        `&marker=${lat},${lng}`;
-
-      mapContent = `
-        <iframe
-          class="map-frame"
-          src="${osmUrl}"
-          allowfullscreen
-          loading="lazy">
-        </iframe>
-        <div class="api-key-notice">
-          <sl-icon name="info-circle"></sl-icon>
-          Set <code>google_maps_api_key</code> in settings.json for Google Maps with traffic overlay
-        </div>
-      `;
-    }
-
     this.shadowRoot.innerHTML = `
       <style>
         :host {
@@ -82,10 +75,27 @@ class MapPanel extends HTMLElement {
           background: var(--wb-surface, #1a2332);
         }
 
+        .map-container {
+          width: 100%;
+          height: 100%;
+        }
+
         .map-frame {
           width: 100%;
           height: 100%;
           border: none;
+        }
+
+        .map-error {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 100%;
+          height: 100%;
+          color: var(--wb-text-muted, #8899aa);
+          font-size: 14px;
+          padding: 24px;
+          text-align: center;
         }
 
         .api-key-notice {
@@ -112,8 +122,66 @@ class MapPanel extends HTMLElement {
           font-size: 12px;
         }
       </style>
-      ${mapContent}
     `;
+
+    if (apiKey) {
+      this._renderGoogleMap(apiKey, lat, lng, zoom);
+    } else {
+      this._renderOpenStreetMap(lat, lng);
+    }
+  }
+
+  /** Initialize Google Maps JavaScript API with TrafficLayer. */
+  _renderGoogleMap(apiKey, lat, lng, zoom) {
+    const container = document.createElement("div");
+    container.className = "map-container";
+    this.shadowRoot.appendChild(container);
+
+    loadGoogleMapsApi(apiKey)
+      .then(() => {
+        const map = new google.maps.Map(container, {
+          center: { lat, lng },
+          zoom,
+          mapTypeId: "roadmap",
+          disableDefaultUI: true,
+          zoomControl: true,
+        });
+
+        const trafficLayer = new google.maps.TrafficLayer();
+        trafficLayer.setMap(map);
+      })
+      .catch(() => {
+        container.className = "map-error";
+        container.textContent =
+          "Failed to load Google Maps. Check your API key and network connection.";
+      });
+  }
+
+  /** Fallback: render an OpenStreetMap iframe. */
+  _renderOpenStreetMap(lat, lng) {
+    const osmUrl =
+      `https://www.openstreetmap.org/export/embed.html` +
+      `?bbox=${lng - 0.5},${lat - 0.3},${lng + 0.5},${lat + 0.3}` +
+      `&layer=mapnik` +
+      `&marker=${lat},${lng}`;
+
+    const wrapper = document.createElement("div");
+    wrapper.innerHTML = `
+      <iframe
+        class="map-frame"
+        src="${osmUrl}"
+        allowfullscreen
+        loading="lazy">
+      </iframe>
+      <div class="api-key-notice">
+        <sl-icon name="info-circle"></sl-icon>
+        Set <code>google_maps_api_key</code> in settings.json for Google Maps with traffic overlay
+      </div>
+    `;
+
+    for (const child of [...wrapper.children]) {
+      this.shadowRoot.appendChild(child);
+    }
   }
 }
 
