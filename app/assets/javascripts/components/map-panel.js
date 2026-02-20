@@ -5,6 +5,26 @@
  * configured, otherwise falls back to an OpenStreetMap iframe.
  */
 
+/** Google Maps JSON styling for dark theme. */
+const DARK_STYLES = [
+  { elementType: "geometry", stylers: [{ color: "#212121" }] },
+  { elementType: "labels.icon", stylers: [{ visibility: "off" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#757575" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#212121" }] },
+  { featureType: "administrative", elementType: "geometry", stylers: [{ color: "#757575" }] },
+  { featureType: "administrative.locality", elementType: "labels.text.fill", stylers: [{ color: "#bdbdbd" }] },
+  { featureType: "poi", stylers: [{ visibility: "off" }] },
+  { featureType: "road", elementType: "geometry.fill", stylers: [{ color: "#2c2c2c" }] },
+  { featureType: "road", elementType: "labels.text.fill", stylers: [{ color: "#8a8a8a" }] },
+  { featureType: "road.arterial", elementType: "geometry", stylers: [{ color: "#373737" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#3c3c3c" }] },
+  { featureType: "road.highway.controlled_access", elementType: "geometry", stylers: [{ color: "#4e4e4e" }] },
+  { featureType: "road.local", elementType: "labels.text.fill", stylers: [{ color: "#616161" }] },
+  { featureType: "transit", elementType: "labels.text.fill", stylers: [{ color: "#757575" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#000000" }] },
+  { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#3d3d3d" }] },
+];
+
 /** Shared promise so the Google Maps script is loaded at most once. */
 let _mapsApiPromise = null;
 
@@ -127,7 +147,7 @@ class MapPanel extends HTMLElement {
     if (apiKey) {
       this._renderGoogleMap(apiKey, lat, lng, zoom);
     } else {
-      this._renderOpenStreetMap(lat, lng);
+      this._renderOpenStreetMap(lat, lng, zoom);
     }
   }
 
@@ -145,6 +165,7 @@ class MapPanel extends HTMLElement {
           mapTypeId: "roadmap",
           disableDefaultUI: true,
           zoomControl: true,
+          styles: DARK_STYLES,
         });
 
         const trafficLayer = new google.maps.TrafficLayer();
@@ -157,31 +178,38 @@ class MapPanel extends HTMLElement {
       });
   }
 
-  /** Fallback: render an OpenStreetMap iframe. */
-  _renderOpenStreetMap(lat, lng) {
-    const osmUrl =
-      `https://www.openstreetmap.org/export/embed.html` +
-      `?bbox=${lng - 0.5},${lat - 0.3},${lng + 0.5},${lat + 0.3}` +
-      `&layer=mapnik` +
-      `&marker=${lat},${lng}`;
+  /** Fallback: render dark-themed CartoDB tiles via Leaflet in an iframe. */
+  _renderOpenStreetMap(lat, lng, zoom) {
+    const srcdoc = [
+      "<!DOCTYPE html><html><head><meta charset=\"utf-8\">",
+      "<link rel=\"stylesheet\" href=\"https://unpkg.com/leaflet@1.9/dist/leaflet.css\">",
+      "<script src=\"https://unpkg.com/leaflet@1.9/dist/leaflet.js\"><\/script>",
+      "<style>html,body,#map{margin:0;height:100%;background:#212121}</style>",
+      "</head><body><div id=\"map\"></div><script>",
+      `var map=L.map("map",{zoomControl:false}).setView([${lat},${lng}],${zoom});`,
+      "L.tileLayer(\"https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png\",{",
+      "subdomains:\"abcd\",maxZoom:20,",
+      "attribution:\"\\u00a9 OpenStreetMap contributors \\u00a9 CARTO\"",
+      "}).addTo(map);",
+      `L.marker([${lat},${lng}]).addTo(map);`,
+      "<\/script></body></html>",
+    ].join("");
 
-    const wrapper = document.createElement("div");
-    wrapper.innerHTML = `
-      <iframe
-        class="map-frame"
-        src="${osmUrl}"
-        allowfullscreen
-        loading="lazy">
-      </iframe>
-      <div class="api-key-notice">
-        <sl-icon name="info-circle"></sl-icon>
-        Set <code>map.google_maps_api_key</code> in settings.json for Google Maps with traffic overlay
-      </div>
+    const iframe = document.createElement("iframe");
+    iframe.className = "map-frame";
+    iframe.allowFullscreen = true;
+    iframe.loading = "lazy";
+    iframe.srcdoc = srcdoc;
+
+    const notice = document.createElement("div");
+    notice.className = "api-key-notice";
+    notice.innerHTML = `
+      <sl-icon name="info-circle"></sl-icon>
+      Set <code>map.google_maps_api_key</code> in settings.json for Google Maps with traffic overlay
     `;
 
-    for (const child of [...wrapper.children]) {
-      this.shadowRoot.appendChild(child);
-    }
+    this.shadowRoot.appendChild(iframe);
+    this.shadowRoot.appendChild(notice);
   }
 }
 
