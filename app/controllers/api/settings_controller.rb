@@ -1,5 +1,7 @@
 module Api
   class SettingsController < BaseController
+    wrap_parameters false
+
     def show
       render json: Weatherbox::Settings.load
     end
