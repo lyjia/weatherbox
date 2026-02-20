@@ -9,13 +9,19 @@ class WeatherboxApp extends HTMLElement {
     { id: "calendar", label: "Calendar", icon: "calendar" },
   ];
 
+  static STORAGE_KEY = "weatherbox-layout";
+
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    // Track which panels are visible; default to weather only
-    this._activePanels = new Set(["weather"]);
-    this._panelSizes = {}; // panel id -> flex ratio
     this._dragState = null;
+
+    // Restore persisted layout or fall back to defaults
+    const saved = this._loadLayout();
+    this._activePanels = saved
+      ? new Set(saved.activePanels)
+      : new Set(["weather"]);
+    this._panelSizes = saved?.panelSizes || {}; // panel id -> flex ratio
   }
 
   connectedCallback() {
@@ -239,6 +245,38 @@ class WeatherboxApp extends HTMLElement {
     return icons[name] || "";
   }
 
+  _saveLayout() {
+    try {
+      localStorage.setItem(
+        WeatherboxApp.STORAGE_KEY,
+        JSON.stringify({
+          activePanels: [...this._activePanels],
+          panelSizes: this._panelSizes,
+        })
+      );
+    } catch {
+      // localStorage may be unavailable (private browsing, quota, etc.)
+    }
+  }
+
+  _loadLayout() {
+    try {
+      const raw = localStorage.getItem(WeatherboxApp.STORAGE_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      // Validate: activePanels must be a non-empty array of known panel ids
+      const knownIds = new Set(WeatherboxApp.PANELS.map((p) => p.id));
+      const panels = data.activePanels?.filter((id) => knownIds.has(id));
+      if (!panels || panels.length === 0) return null;
+      return {
+        activePanels: panels,
+        panelSizes: typeof data.panelSizes === "object" ? data.panelSizes : {},
+      };
+    } catch {
+      return null;
+    }
+  }
+
   _setupEventListeners() {
     // Tab toggle buttons
     this.shadowRoot.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -254,6 +292,7 @@ class WeatherboxApp extends HTMLElement {
         }
         // Reset sizes when panel count changes
         this._panelSizes = {};
+        this._saveLayout();
         this._render();
         this._setupEventListeners();
       });
@@ -299,6 +338,7 @@ class WeatherboxApp extends HTMLElement {
           document.removeEventListener("mouseup", onEnd);
           document.removeEventListener("touchmove", onTouchMove);
           document.removeEventListener("touchend", onEnd);
+          this._saveLayout();
         };
 
         const onMouseMove = (e) => onMove(e.clientY);
