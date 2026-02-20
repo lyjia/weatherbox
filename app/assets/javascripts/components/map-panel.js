@@ -60,10 +60,10 @@ class MapPanel extends HTMLElement {
 
   _render() {
     const settings = this.settings;
-    const lat = settings.location?.latitude ?? 47.6062;
-    const lng = settings.location?.longitude ?? -122.3321;
-    const zoom = settings.map_zoom ?? 10;
-    const apiKey = settings.google_maps_api_key;
+    const lat = settings.global?.location?.latitude ?? 47.6062;
+    const lng = settings.global?.location?.longitude ?? -122.3321;
+    const zoom = settings.map?.zoom ?? 10;
+    const apiKey = settings.map?.google_maps_api_key;
 
     this.shadowRoot.innerHTML = `
       <style>
@@ -175,7 +175,7 @@ class MapPanel extends HTMLElement {
       </iframe>
       <div class="api-key-notice">
         <sl-icon name="info-circle"></sl-icon>
-        Set <code>google_maps_api_key</code> in settings.json for Google Maps with traffic overlay
+        Set <code>map.google_maps_api_key</code> in settings.json for Google Maps with traffic overlay
       </div>
     `;
 

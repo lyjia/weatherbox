@@ -30,38 +30,65 @@ Open `http://localhost:3000` in a browser. On first run, a `settings.json` file 
 
 All user preferences are stored in `settings.json` at the project root. This file is auto-created with defaults on first run.
 
+Settings are grouped by panel under four top-level keys: `global`, `weather`, `map`, and `calendar`.
+
+**Global** (`global`)
+
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `location.name` | String | `"Seattle, WA"` | Display name for the primary location |
 | `location.latitude` | Float | `47.6062` | Latitude of the primary location |
 | `location.longitude` | Float | `-122.3321` | Longitude of the primary location |
+
+**Weather** (`weather`)
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
 | `additional_locations` | Array | 2 cities | Additional locations shown in condensed format. Each has `name`, `latitude`, `longitude`. |
-| `google_maps_api_key` | String | `null` | Google Maps Embed API key. When set, enables Google Maps with traffic overlay. When null, falls back to OpenStreetMap. |
-| `world_clocks` | Array | NYC, London, Tokyo | Timezones for the world clock display. Each has `label` and `timezone` (IANA timezone name). |
-| `weather_update_interval_minutes` | Integer | `30` | How often to refresh weather data from the API (in minutes). |
+| `update_interval_minutes` | Integer | `30` | How often to refresh weather data from the API (in minutes). |
 | `temperature_unit` | String | `"fahrenheit"` | Temperature unit: `"fahrenheit"` or `"celsius"`. |
-| `map_zoom` | Integer | `10` | Default zoom level for the map (1-20). |
+
+**Map** (`map`)
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `google_maps_api_key` | String | `null` | Google Maps API key. When set, enables Google Maps with traffic overlay. When null, falls back to OpenStreetMap. |
+| `zoom` | Integer | `10` | Default zoom level for the map (1-20). |
+
+**Calendar** (`calendar`)
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `world_clocks` | Array | NYC, London, Tokyo | Timezones for the world clock display. Each has `label` and `timezone` (IANA timezone name). |
 
 Example `settings.json`:
 
 ```json
 {
-  "location": {
-    "name": "Portland, OR",
-    "latitude": 45.5152,
-    "longitude": -122.6784
+  "global": {
+    "location": {
+      "name": "Portland, OR",
+      "latitude": 45.5152,
+      "longitude": -122.6784
+    }
   },
-  "additional_locations": [
-    { "name": "San Francisco, CA", "latitude": 37.7749, "longitude": -122.4194 }
-  ],
-  "google_maps_api_key": null,
-  "world_clocks": [
-    { "label": "NYC", "timezone": "America/New_York" },
-    { "label": "London", "timezone": "Europe/London" }
-  ],
-  "weather_update_interval_minutes": 15,
-  "temperature_unit": "fahrenheit",
-  "map_zoom": 11
+  "weather": {
+    "additional_locations": [
+      { "name": "San Francisco, CA", "latitude": 37.7749, "longitude": -122.4194 }
+    ],
+    "update_interval_minutes": 15,
+    "temperature_unit": "fahrenheit"
+  },
+  "map": {
+    "google_maps_api_key": null,
+    "zoom": 11
+  },
+  "calendar": {
+    "world_clocks": [
+      { "label": "NYC", "timezone": "America/New_York" },
+      { "label": "London", "timezone": "Europe/London" }
+    ]
+  }
 }
 ```
 

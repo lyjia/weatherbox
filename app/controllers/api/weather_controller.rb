@@ -22,7 +22,7 @@ module Api
     private
 
     def cache_duration
-      minutes = Weatherbox::Settings.load[:weather_update_interval_minutes] || 30
+      minutes = Weatherbox::Settings.load.dig(:weather, :update_interval_minutes) || 30
       minutes.minutes
     end
   end

@@ -82,9 +82,9 @@ module Weatherbox
       # Returns nil if the primary location fetch fails entirely.
       def fetch_all
         settings = Weatherbox::Settings.load
-        unit = settings[:temperature_unit]
+        unit = settings[:weather][:temperature_unit]
 
-        primary = settings[:location]
+        primary = settings[:global][:location]
         primary_weather = fetch_weather(
           latitude: primary[:latitude],
           longitude: primary[:longitude],
@@ -96,7 +96,7 @@ module Weatherbox
 
         {
           primary: { location: primary, weather: primary_weather },
-          additional: settings[:additional_locations].map do |loc|
+          additional: settings[:weather][:additional_locations].map do |loc|
             {
               location: loc,
               weather: fetch_weather(

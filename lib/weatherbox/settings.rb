@@ -5,24 +5,32 @@ module Weatherbox
     SETTINGS_PATH = Rails.root.join("settings.json").freeze
 
     DEFAULTS = {
-      location: {
-        name: "Seattle, WA",
-        latitude: 47.6062,
-        longitude: -122.3321
+      global: {
+        location: {
+          name: "Seattle, WA",
+          latitude: 47.6062,
+          longitude: -122.3321
+        }
       },
-      additional_locations: [
-        { name: "New York, NY", latitude: 40.7128, longitude: -74.0060 },
-        { name: "Los Angeles, CA", latitude: 34.0522, longitude: -118.2437 }
-      ],
-      google_maps_api_key: nil,
-      world_clocks: [
-        { label: "NYC", timezone: "America/New_York" },
-        { label: "London", timezone: "Europe/London" },
-        { label: "Tokyo", timezone: "Asia/Tokyo" }
-      ],
-      weather_update_interval_minutes: 30,
-      temperature_unit: "fahrenheit",
-      map_zoom: 10
+      weather: {
+        additional_locations: [
+          { name: "New York, NY", latitude: 40.7128, longitude: -74.0060 },
+          { name: "Los Angeles, CA", latitude: 34.0522, longitude: -118.2437 }
+        ],
+        update_interval_minutes: 30,
+        temperature_unit: "fahrenheit"
+      },
+      map: {
+        google_maps_api_key: nil,
+        zoom: 10
+      },
+      calendar: {
+        world_clocks: [
+          { label: "NYC", timezone: "America/New_York" },
+          { label: "London", timezone: "Europe/London" },
+          { label: "Tokyo", timezone: "Asia/Tokyo" }
+        ]
+      }
     }.freeze
 
     class << self

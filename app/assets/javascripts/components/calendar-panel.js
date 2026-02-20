@@ -82,7 +82,7 @@ class CalendarPanel extends HTMLElement {
 
     // Update world clocks
     const settings = this.settings;
-    const worldClocks = settings.world_clocks || [];
+    const worldClocks = settings.calendar?.world_clocks || [];
     worldClocks.forEach((wc, i) => {
       const el = this.shadowRoot.getElementById(`world-clock-${i}`);
       if (el) {
@@ -102,7 +102,7 @@ class CalendarPanel extends HTMLElement {
 
   _render() {
     const settings = this.settings;
-    const worldClocks = settings.world_clocks || [];
+    const worldClocks = settings.calendar?.world_clocks || [];
 
     // Generate upcoming days for the mini calendar
     const today = new Date();
@@ -171,7 +171,7 @@ class CalendarPanel extends HTMLElement {
             </div>
             <div class="placeholder-text">
               Google Calendar integration requires OAuth setup.
-              <br>Configure <code>google_calendar_id</code> in settings.json.
+              <br>Configure <code>calendar.google_calendar_id</code> in settings.json.
             </div>
           </div>
         </div>
