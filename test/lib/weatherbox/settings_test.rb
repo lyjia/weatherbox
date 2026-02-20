@@ -14,6 +14,7 @@ class Weatherbox::SettingsTest < ActiveSupport::TestCase
   end
 
   teardown do
+    Rails.cache.clear
     FileUtils.rm_f(TEMP_SETTINGS_PATH)
     Weatherbox::Settings.send(:remove_const, :SETTINGS_PATH)
     Weatherbox::Settings.const_set(:SETTINGS_PATH, @original_path)
@@ -62,6 +63,7 @@ class Weatherbox::SettingsTest < ActiveSupport::TestCase
     assert settings.key?(:weather)
     assert settings.key?(:map)
     assert settings.key?(:calendar)
+    assert settings.key?(:kiosk)
   end
 
   test "load returns expected keys within each section" do
@@ -78,6 +80,13 @@ class Weatherbox::SettingsTest < ActiveSupport::TestCase
     assert settings[:calendar].key?(:google_calendar_api_key)
     assert settings[:calendar].key?(:google_service_account_file)
     assert settings[:calendar].key?(:update_interval_minutes)
+    assert settings[:kiosk].key?(:display_output)
+    assert settings[:kiosk].key?(:rotation)
+    assert settings[:kiosk].key?(:url)
+    assert settings[:kiosk].key?(:install_path)
+    assert settings[:kiosk].key?(:kiosk_user)
+    assert settings[:kiosk].key?(:app_user)
+    assert settings[:kiosk].key?(:reboot_time)
   end
 
   test "calendar defaults have expected values for google integration keys" do
@@ -106,5 +115,29 @@ class Weatherbox::SettingsTest < ActiveSupport::TestCase
     assert_includes labels, "NYC"
     assert_includes labels, "London"
     assert_includes labels, "Tokyo"
+  end
+
+  test "kiosk defaults have expected values" do
+    settings = Weatherbox::Settings.load
+
+    assert_equal "auto", settings[:kiosk][:display_output]
+    assert_equal "normal", settings[:kiosk][:rotation]
+    assert_equal Weatherbox::Constants::KIOSK_DEFAULT_URL, settings[:kiosk][:url]
+    assert_equal Weatherbox::Constants::KIOSK_INSTALL_PATH, settings[:kiosk][:install_path]
+    assert_equal Weatherbox::Constants::KIOSK_DISPLAY_USER, settings[:kiosk][:kiosk_user]
+    assert_equal Weatherbox::Constants::KIOSK_APP_USER, settings[:kiosk][:app_user]
+    assert_equal Weatherbox::Constants::KIOSK_DEFAULT_REBOOT_TIME, settings[:kiosk][:reboot_time]
+  end
+
+  test "kiosk defaults can be overridden via settings file" do
+    custom = { kiosk: { rotation: "left", display_output: "HDMI-1" } }
+    File.write(TEMP_SETTINGS_PATH, JSON.pretty_generate(custom))
+
+    settings = Weatherbox::Settings.load
+
+    assert_equal "left", settings[:kiosk][:rotation]
+    assert_equal "HDMI-1", settings[:kiosk][:display_output]
+    # Non-overridden kiosk defaults preserved
+    assert_equal Weatherbox::Constants::KIOSK_DEFAULT_URL, settings[:kiosk][:url]
   end
 end

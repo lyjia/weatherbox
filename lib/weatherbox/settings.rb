@@ -34,14 +34,25 @@ module Weatherbox
         google_calendar_api_key: nil,
         google_service_account_file: nil,
         update_interval_minutes: 5
+      },
+      kiosk: {
+        display_output: "auto",
+        rotation: "normal",
+        url: Weatherbox::Constants::KIOSK_DEFAULT_URL,
+        install_path: Weatherbox::Constants::KIOSK_INSTALL_PATH,
+        kiosk_user: Weatherbox::Constants::KIOSK_DISPLAY_USER,
+        app_user: Weatherbox::Constants::KIOSK_APP_USER,
+        reboot_time: Weatherbox::Constants::KIOSK_DEFAULT_REBOOT_TIME
       }
     }.freeze
 
     class << self
       def load
-        create_default! unless File.exist?(SETTINGS_PATH)
-        data = JSON.parse(File.read(SETTINGS_PATH), symbolize_names: true)
-        DEFAULTS.deep_merge(data)
+        Rails.cache.fetch("weatherbox:settings", expires_in: Weatherbox::Constants::RESPONSE_CACHE_TTL) do
+          create_default! unless File.exist?(SETTINGS_PATH)
+          data = JSON.parse(File.read(SETTINGS_PATH), symbolize_names: true)
+          DEFAULTS.deep_merge(data)
+        end
       end
 
       def save(settings)
@@ -52,6 +63,7 @@ module Weatherbox
         current = load
         merged = current.deep_merge(updates)
         save(merged)
+        Rails.cache.delete("weatherbox:settings")
         merged
       end
 
