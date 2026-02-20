@@ -207,24 +207,19 @@ An automated setup script converts a fresh Debian 13 install (with SSH configure
 3. Run the setup script:
 
 ```bash
-# Full kiosk setup (Rails app + X11 + Firefox kiosk display)
+# Full setup (Rails app + X11 + Firefox kiosk display on one machine)
 sudo script/initial_setup.sh
 
 # Server only (Rails/Puma service, no display components)
 sudo script/initial_setup.sh --server-only
+
+# Kiosk only (X11 + Firefox display, no Rails app; prompts for server URL)
+sudo script/initial_setup.sh --kiosk-only
 ```
 
-The bootstrap shim installs Ruby if needed, then runs `initial_setup.rb`, which:
+The bootstrap shim installs Ruby if needed, then runs `initial_setup.rb`. The three modes allow flexible deployment: run everything on a single machine (default), or split the server and display across separate devices using `--server-only` and `--kiosk-only`.
 
-- Installs build dependencies (and X11/Firefox/MATE in full kiosk mode)
-- Creates the `weatherbox` system user (and `weatherbox-kiosk` in full mode)
-- Deploys the application to `/opt/weatherbox`
-- Configures journald for volatile (tmpfs) storage to reduce SSD wear
-- Sets up Firefox ESR policies (full mode only)
-- Creates systemd services for the Rails app (and kiosk display in full mode)
-- Enables unattended security upgrades with conditional reboot
-
-The script is idempotent and safe to re-run. Use `--server-only` when the machine will serve the web app without a local display (e.g., accessed from a separate browser or device).
+The script is idempotent and safe to re-run.
 
 **Managing the kiosk:**
 

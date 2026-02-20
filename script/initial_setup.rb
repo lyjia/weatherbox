@@ -6,19 +6,34 @@
 # Converts a fresh Debian 13 install (with SSH configured) into a fully
 # operational WeatherBox kiosk. Idempotent: safe to re-run at any time.
 #
-# Usage: sudo ruby script/initial_setup.rb [--server-only]
-#    or: sudo script/initial_setup.sh [--server-only]
+# Usage: sudo ruby script/initial_setup.rb [--server-only | --kiosk-only]
+#    or: sudo script/initial_setup.sh [--server-only | --kiosk-only]
 #
 # Modes:
-#   (default)       Full kiosk setup: Rails app + X11 + Firefox kiosk display
+#   (default)       Full setup: Rails app + X11 + Firefox kiosk display
 #   --server-only   Rails server only: no X11, no display, no kiosk user
+#   --kiosk-only    Kiosk display only: no Rails app. Prompts for server URL.
 
 require "json"
 require "fileutils"
 require "open3"
 require "digest"
 
-SERVER_ONLY = ARGV.include?("--server-only")
+MODE = if ARGV.include?("--server-only")
+         :server
+       elsif ARGV.include?("--kiosk-only")
+         :kiosk
+       else
+         :full
+       end
+
+def setup_server?
+  MODE == :full || MODE == :server
+end
+
+def setup_kiosk?
+  MODE == :full || MODE == :kiosk
+end
 
 # -- Constants ----------------------------------------------------------------
 
@@ -33,11 +48,14 @@ MIN_RUBY_VERSION   = "3.3"
 APP_USER           = "weatherbox"
 KIOSK_USER         = "weatherbox-kiosk"
 
+BASE_PACKAGES      = %w[
+  jq curl ruby
+  unattended-upgrades apt-listchanges
+].freeze
+
 SERVER_PACKAGES    = %w[
   build-essential libsqlite3-dev libffi-dev libyaml-dev
-  ruby ruby-dev
-  jq curl
-  unattended-upgrades apt-listchanges
+  ruby-dev
 ].freeze
 
 KIOSK_PACKAGES     = %w[
@@ -223,7 +241,7 @@ def phase_preflight
   # Load or create settings
   settings = load_settings
 
-  unless SERVER_ONLY
+  if setup_kiosk?
     kiosk = settings["kiosk"] || {}
 
     # Detect display output
@@ -249,8 +267,15 @@ def phase_preflight
       )
     end
 
+    # In kiosk-only mode, prompt for the server URL since it may not be localhost
+    if MODE == :kiosk
+      default_url = kiosk["url"] || "http://localhost:3000"
+      kiosk["url"] = prompt("WeatherBox server URL", default: default_url)
+    else
+      kiosk["url"] ||= "http://localhost:3000"
+    end
+
     # Apply defaults for any missing keys
-    kiosk["url"]          ||= "http://localhost:3000"
     kiosk["install_path"] ||= INSTALL_PATH
     kiosk["kiosk_user"]   ||= KIOSK_USER
     kiosk["app_user"]     ||= APP_USER
@@ -299,7 +324,9 @@ def phase_packages
   log(phase, "Installing system packages...")
 
   run("apt-get update", phase: phase)
-  packages = SERVER_ONLY ? SERVER_PACKAGES : SERVER_PACKAGES + KIOSK_PACKAGES
+  packages = BASE_PACKAGES.dup
+  packages += SERVER_PACKAGES if setup_server?
+  packages += KIOSK_PACKAGES if setup_kiosk?
   ensure_package(packages, phase: phase)
 
   # Verify Ruby version
@@ -309,12 +336,14 @@ def phase_packages
   end
   ok(phase, "Ruby #{ruby_version} meets minimum requirement (#{MIN_RUBY_VERSION})")
 
-  # Install bundler if needed
-  unless system("gem list -i bundler > /dev/null 2>&1")
-    run("gem install bundler", phase: phase)
-    ok(phase, "Installed bundler")
-  else
-    skip(phase, "Bundler already installed")
+  # Install bundler if needed (required for server setup)
+  if setup_server?
+    unless system("gem list -i bundler > /dev/null 2>&1")
+      run("gem install bundler", phase: phase)
+      ok(phase, "Installed bundler")
+    else
+      skip(phase, "Bundler already installed")
+    end
   end
 end
 
@@ -323,15 +352,17 @@ end
 def phase_application(settings)
   phase = "APP"
 
-  # Create application user
-  ensure_user(APP_USER,
-    home: INSTALL_PATH,
-    shell: "/bin/bash",
-    phase: phase
-  )
+  if setup_server?
+    # Create application user
+    ensure_user(APP_USER,
+      home: INSTALL_PATH,
+      shell: "/bin/bash",
+      phase: phase
+    )
+  end
 
-  # Create kiosk display user (not needed in server-only mode)
-  unless SERVER_ONLY
+  if setup_kiosk?
+    # Create kiosk display user
     ensure_user(KIOSK_USER,
       home: "/home/#{KIOSK_USER}",
       shell: "/usr/sbin/nologin",
@@ -340,46 +371,51 @@ def phase_application(settings)
     )
   end
 
-  # Copy application files if not already at install path
-  if PROJECT_DIR != INSTALL_PATH
-    if Dir.exist?(INSTALL_PATH) && File.exist?(File.join(INSTALL_PATH, "Gemfile"))
-      skip(phase, "Application already present at #{INSTALL_PATH}")
-    else
-      log(phase, "Copying application to #{INSTALL_PATH}...")
-      FileUtils.mkdir_p(INSTALL_PATH)
-      run("rsync -a --exclude='.git' --exclude='tmp' --exclude='log' #{PROJECT_DIR}/ #{INSTALL_PATH}/", phase: phase)
-      ok(phase, "Application copied to #{INSTALL_PATH}")
+  if setup_server?
+    # Copy application files if not already at install path
+    if PROJECT_DIR != INSTALL_PATH
+      if Dir.exist?(INSTALL_PATH) && File.exist?(File.join(INSTALL_PATH, "Gemfile"))
+        skip(phase, "Application already present at #{INSTALL_PATH}")
+      else
+        log(phase, "Copying application to #{INSTALL_PATH}...")
+        FileUtils.mkdir_p(INSTALL_PATH)
+        run("rsync -a --exclude='.git' --exclude='tmp' --exclude='log' #{PROJECT_DIR}/ #{INSTALL_PATH}/", phase: phase)
+        ok(phase, "Application copied to #{INSTALL_PATH}")
+      end
+      run("chown -R #{APP_USER}:#{APP_USER} #{INSTALL_PATH}", phase: phase)
     end
-    run("chown -R #{APP_USER}:#{APP_USER} #{INSTALL_PATH}", phase: phase)
-  end
 
-  # Bundle install
-  log(phase, "Running bundle install...")
-  run_as(APP_USER, "cd #{INSTALL_PATH} && bundle install --deployment", phase: phase)
-  ok(phase, "Bundle install complete")
+    # Bundle install
+    log(phase, "Running bundle install...")
+    run_as(APP_USER, "cd #{INSTALL_PATH} && bundle install --deployment", phase: phase)
+    ok(phase, "Bundle install complete")
 
-  # Generate SECRET_KEY_BASE if not present
-  if File.exist?(ENV_FILE) && File.read(ENV_FILE).include?("SECRET_KEY_BASE=")
-    skip(phase, "SECRET_KEY_BASE already set in #{ENV_FILE}")
+    # Generate SECRET_KEY_BASE if not present
+    if File.exist?(ENV_FILE) && File.read(ENV_FILE).include?("SECRET_KEY_BASE=")
+      skip(phase, "SECRET_KEY_BASE already set in #{ENV_FILE}")
+    else
+      secret = run("openssl rand -hex 64", phase: phase)
+      env_content = File.exist?(ENV_FILE) ? File.read(ENV_FILE) : ""
+      env_content += "SECRET_KEY_BASE=#{secret}\n"
+      File.write(ENV_FILE, env_content)
+      FileUtils.chown(APP_USER, APP_USER, ENV_FILE)
+      FileUtils.chmod(0o600, ENV_FILE)
+      ok(phase, "Generated SECRET_KEY_BASE")
+    end
+
+    # Database setup
+    log(phase, "Preparing database...")
+    run_as(APP_USER, "cd #{INSTALL_PATH} && RAILS_ENV=production bin/rails db:prepare", phase: phase)
+    ok(phase, "Database prepared")
+
+    # Asset precompilation
+    log(phase, "Precompiling assets...")
+    run_as(APP_USER, "cd #{INSTALL_PATH} && RAILS_ENV=production bin/rails assets:precompile", phase: phase)
+    ok(phase, "Assets precompiled")
   else
-    secret = run("openssl rand -hex 64", phase: phase)
-    env_content = File.exist?(ENV_FILE) ? File.read(ENV_FILE) : ""
-    env_content += "SECRET_KEY_BASE=#{secret}\n"
-    File.write(ENV_FILE, env_content)
-    FileUtils.chown(APP_USER, APP_USER, ENV_FILE)
-    FileUtils.chmod(0o600, ENV_FILE)
-    ok(phase, "Generated SECRET_KEY_BASE")
+    # Kiosk-only: ensure install directory exists for scripts and settings
+    FileUtils.mkdir_p(File.join(INSTALL_PATH, "script"))
   end
-
-  # Database setup
-  log(phase, "Preparing database...")
-  run_as(APP_USER, "cd #{INSTALL_PATH} && RAILS_ENV=production bin/rails db:prepare", phase: phase)
-  ok(phase, "Database prepared")
-
-  # Asset precompilation
-  log(phase, "Precompiling assets...")
-  run_as(APP_USER, "cd #{INSTALL_PATH} && RAILS_ENV=production bin/rails assets:precompile", phase: phase)
-  ok(phase, "Assets precompiled")
 end
 
 # -- Phase 4: Logging Minimization -------------------------------------------
@@ -473,36 +509,43 @@ def phase_services
   phase = "SERVICES"
   log(phase, "Configuring systemd services...")
 
-  # WeatherBox web application service
-  weatherbox_service = <<~UNIT
-    [Unit]
-    Description=WeatherBox Web Application
-    After=network.target
+  if setup_server?
+    # WeatherBox web application service
+    weatherbox_service = <<~UNIT
+      [Unit]
+      Description=WeatherBox Web Application
+      After=network.target
 
-    [Service]
-    Type=simple
-    User=#{APP_USER}
-    WorkingDirectory=#{INSTALL_PATH}
-    EnvironmentFile=#{ENV_FILE}
-    Environment=RAILS_ENV=production
-    Environment=RAILS_LOG_LEVEL=warn
-    ExecStart=/usr/bin/bundle exec puma -C config/puma.rb
-    Restart=always
-    RestartSec=5
+      [Service]
+      Type=simple
+      User=#{APP_USER}
+      WorkingDirectory=#{INSTALL_PATH}
+      EnvironmentFile=#{ENV_FILE}
+      Environment=RAILS_ENV=production
+      Environment=RAILS_LOG_LEVEL=warn
+      ExecStart=/usr/bin/bundle exec puma -C config/puma.rb
+      Restart=always
+      RestartSec=5
 
-    [Install]
-    WantedBy=multi-user.target
-  UNIT
-  ensure_file("/etc/systemd/system/weatherbox.service", weatherbox_service, phase: phase)
+      [Install]
+      WantedBy=multi-user.target
+    UNIT
+    ensure_file("/etc/systemd/system/weatherbox.service", weatherbox_service, phase: phase)
+  end
 
-  unless SERVER_ONLY
+  if setup_kiosk?
+    # When the server runs locally, the kiosk services depend on it
+    server_deps = if setup_server?
+                    "After=weatherbox.service\nWants=weatherbox.service\n"
+                  else
+                    ""
+                  end
+
     # Kiosk display service (X + Firefox)
     kiosk_service = <<~UNIT
       [Unit]
       Description=WeatherBox Kiosk Display
-      After=weatherbox.service
-      Wants=weatherbox.service
-      Conflicts=weatherbox-mate.service
+      #{server_deps}Conflicts=weatherbox-mate.service
 
       [Service]
       Type=simple
@@ -526,9 +569,7 @@ def phase_services
     mate_service = <<~UNIT
       [Unit]
       Description=WeatherBox MATE Desktop
-      After=weatherbox.service
-      Wants=weatherbox.service
-      Conflicts=weatherbox-kiosk.service
+      #{server_deps}Conflicts=weatherbox-kiosk.service
 
       [Service]
       Type=simple
@@ -551,9 +592,11 @@ def phase_services
 
   run("systemctl daemon-reload", phase: phase)
 
-  ensure_service("weatherbox.service", enabled: true, phase: phase)
+  if setup_server?
+    ensure_service("weatherbox.service", enabled: true, phase: phase)
+  end
 
-  unless SERVER_ONLY
+  if setup_kiosk?
     ensure_service("weatherbox-kiosk.service", enabled: true, phase: phase)
     run("systemctl set-default graphical.target", phase: phase, abort_on_fail: false)
     ok(phase, "Default target set to graphical.target")
@@ -584,59 +627,73 @@ def phase_verify
   phase = "VERIFY"
   log(phase, "Starting verification...")
 
-  # Start the web application
-  unless service_active?("weatherbox.service")
-    run("systemctl start weatherbox.service", phase: phase)
-  end
-
-  # Poll health check
-  log(phase, "Waiting for WeatherBox to become healthy...")
-  healthy = false
-  30.times do
-    if system("curl -sf http://localhost:3000/up > /dev/null 2>&1")
-      healthy = true
-      break
+  if setup_server?
+    # Start the web application
+    unless service_active?("weatherbox.service")
+      run("systemctl start weatherbox.service", phase: phase)
     end
-    sleep 1
-  end
 
-  if healthy
-    ok(phase, "WeatherBox is healthy")
-  else
-    log(phase, "WARNING: Health check did not pass within 30 seconds")
+    # Poll health check
+    log(phase, "Waiting for WeatherBox to become healthy...")
+    healthy = false
+    30.times do
+      if system("curl -sf http://localhost:3000/up > /dev/null 2>&1")
+        healthy = true
+        break
+      end
+      sleep 1
+    end
+
+    if healthy
+      ok(phase, "WeatherBox is healthy")
+    else
+      log(phase, "WARNING: Health check did not pass within 30 seconds")
+    end
   end
 
   # Print summary
-  mode_label = SERVER_ONLY ? "Server" : "Kiosk"
+  mode_labels = { full: "Full", server: "Server", kiosk: "Kiosk" }
   puts
   puts "=" * 60
-  puts "  WeatherBox #{mode_label} Setup Complete"
+  puts "  WeatherBox #{mode_labels[MODE]} Setup Complete"
   puts "=" * 60
   puts
-  puts "  Application path:  #{INSTALL_PATH}"
-  puts "  App user:          #{APP_USER}"
+  puts "  Install path:      #{INSTALL_PATH}"
 
-  if SERVER_ONLY
-    puts "  Services enabled:  weatherbox"
-    puts
+  if setup_server?
+    puts "  App user:          #{APP_USER}"
+  end
+
+  if setup_kiosk?
+    puts "  Kiosk user:        #{KIOSK_USER}"
+    puts "  Kiosk URL:         #{load_settings.dig('kiosk', 'url') || 'http://localhost:3000'}"
+  end
+
+  services = []
+  services << "weatherbox" if setup_server?
+  services << "weatherbox-kiosk" if setup_kiosk?
+  puts "  Services enabled:  #{services.join(', ')}"
+  puts "  Reboot schedule:   #{load_settings.dig('kiosk', 'reboot_time') || '03:00'}"
+  puts
+
+  if setup_server?
     puts "  Manage the server:"
     puts "    sudo systemctl start|stop weatherbox"
     puts "    journalctl -u weatherbox -f"
-  else
-    puts "  Kiosk user:        #{KIOSK_USER}"
-    puts "  Services enabled:  weatherbox, weatherbox-kiosk"
-    puts "  Reboot schedule:   #{load_settings.dig('kiosk', 'reboot_time') || '03:00'}"
     puts
+  end
+
+  if setup_kiosk?
     puts "  Manage the kiosk:"
     puts "    sudo systemctl start|stop weatherbox-kiosk"
     puts "    sudo #{INSTALL_PATH}/script/kiosk-switch.sh kiosk|mate|status"
+    puts
   end
 
-  puts
   puts "=" * 60
 
-  # Offer to start kiosk now (full mode only)
-  if !SERVER_ONLY && interactive?
+  # Offer to start kiosk now
+  if setup_kiosk? && interactive?
     answer = prompt("Start kiosk display now? (Y/n)")
     if answer.nil? || answer.empty? || answer.downcase == "y"
       run("systemctl start weatherbox-kiosk.service", phase: phase)
@@ -648,15 +705,15 @@ end
 # -- Main ---------------------------------------------------------------------
 
 def main
-  mode_label = SERVER_ONLY ? "Server-Only" : "Kiosk"
-  puts "WeatherBox #{mode_label} Setup"
+  mode_labels = { full: "Full", server: "Server-Only", kiosk: "Kiosk-Only" }
+  puts "WeatherBox #{mode_labels[MODE]} Setup"
   puts "-" * 40
 
   settings = phase_preflight
   phase_packages
   phase_application(settings)
   phase_logging
-  phase_display unless SERVER_ONLY
+  phase_display if setup_kiosk?
   phase_services
   phase_upgrades(settings)
   phase_verify
