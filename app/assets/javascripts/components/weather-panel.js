@@ -207,12 +207,12 @@ class WeatherPanel extends HTMLElement {
     const hourly = data.weather?.hourly;
     if (!hourly || !hourly.time) return "";
 
-    // Show next 24 hours
-    const hours = hourly.time.slice(0, 24).map((t, i) => ({
+    // Skip the current hour (already shown in the main display) and show the rest
+    const hours = hourly.time.slice(1).map((t, i) => ({
       time: t,
-      temp: hourly.temperature_2m?.[i],
-      code: hourly.weather_code?.[i],
-      precip: hourly.precipitation_probability?.[i],
+      temp: hourly.temperature_2m?.[i + 1],
+      code: hourly.weather_code?.[i + 1],
+      precip: hourly.precipitation_probability?.[i + 1],
     }));
 
     return `
@@ -445,10 +445,6 @@ class WeatherPanel extends HTMLElement {
         padding: 6px 4px;
         border-radius: 8px;
         font-size: 13px;
-      }
-
-      .hourly-item:first-child {
-        background: var(--wb-surface-raised, #243044);
       }
 
       .hour-label { color: var(--wb-text-muted, #8899aa); font-size: 12px; }
