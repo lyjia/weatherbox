@@ -1,24 +1,123 @@
-# README
+# WeatherBox
 
-This README would normally document whatever steps are necessary to get the
-application up and running.
+A wall-mounted kiosk display application that shows weather, maps, and calendar information. Built with Ruby on Rails and Web Components.
 
-Things you may want to cover:
+## Features
 
-* Ruby version
+- **Weather Panel** - Current conditions, 24-hour hourly forecast, and 10-day daily forecast using the [Open-Meteo API](https://open-meteo.com/) (free, no API key required). Supports multiple locations with condensed views for additional locations.
+- **Map Panel** - Embedded map centered on your location. Uses OpenStreetMap by default; supports Google Maps with traffic overlay when an API key is provided.
+- **Calendar & Clock Panel** - Live clock with configurable world clocks for multiple timezones, plus a monthly calendar view. (Google Calendar integration placeholder - requires OAuth setup.)
+- **Multi-panel Layout** - Toggle panels via the tab bar. Multiple panels tile vertically with draggable resize handles. Touch-friendly with 44px minimum tap targets.
+- **Dark Theme** - Optimized for 1080p portrait-mode displays.
 
-* System dependencies
+## Requirements
 
-* Configuration
+- Ruby 3.3+ (see `.ruby-version`)
+- Bundler 2.7+
+- SQLite3
+- Internet access (for weather API and map tiles)
 
-* Database creation
+## Quick Start
 
-* Database initialization
+```bash
+bundle install
+bin/rails server
+```
 
-* How to run the test suite
+Open `http://localhost:3000` in a browser. On first run, a `settings.json` file is created in the project root with default values.
 
-* Services (job queues, cache servers, search engines, etc.)
+## Configuration (settings.json)
 
-* Deployment instructions
+All user preferences are stored in `settings.json` at the project root. This file is auto-created with defaults on first run.
 
-* ...
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `location.name` | String | `"Seattle, WA"` | Display name for the primary location |
+| `location.latitude` | Float | `47.6062` | Latitude of the primary location |
+| `location.longitude` | Float | `-122.3321` | Longitude of the primary location |
+| `additional_locations` | Array | 2 cities | Additional locations shown in condensed format. Each has `name`, `latitude`, `longitude`. |
+| `google_maps_api_key` | String | `null` | Google Maps Embed API key. When set, enables Google Maps with traffic overlay. When null, falls back to OpenStreetMap. |
+| `world_clocks` | Array | NYC, London, Tokyo | Timezones for the world clock display. Each has `label` and `timezone` (IANA timezone name). |
+| `weather_update_interval_minutes` | Integer | `30` | How often to refresh weather data from the API (in minutes). |
+| `temperature_unit` | String | `"fahrenheit"` | Temperature unit: `"fahrenheit"` or `"celsius"`. |
+| `map_zoom` | Integer | `10` | Default zoom level for the map (1-20). |
+
+Example `settings.json`:
+
+```json
+{
+  "location": {
+    "name": "Portland, OR",
+    "latitude": 45.5152,
+    "longitude": -122.6784
+  },
+  "additional_locations": [
+    { "name": "San Francisco, CA", "latitude": 37.7749, "longitude": -122.4194 }
+  ],
+  "google_maps_api_key": null,
+  "world_clocks": [
+    { "label": "NYC", "timezone": "America/New_York" },
+    { "label": "London", "timezone": "Europe/London" }
+  ],
+  "weather_update_interval_minutes": 15,
+  "temperature_unit": "fahrenheit",
+  "map_zoom": 11
+}
+```
+
+## API Endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/settings` | Returns current settings |
+| `PATCH` | `/api/settings` | Updates settings (accepts JSON body) |
+| `GET` | `/api/weather` | Returns weather data for all configured locations |
+| `GET` | `/up` | Health check endpoint |
+
+## Running Tests
+
+```bash
+bin/rails test
+```
+
+## Architecture
+
+- **Backend**: Ruby on Rails 8.0 with Propshaft asset pipeline
+- **Frontend**: Vanilla Web Components + [Shoelace](https://shoelace.style/) component library (loaded from CDN)
+- **Weather Data**: [Open-Meteo API](https://open-meteo.com/) - free, no registration needed
+- **Maps**: OpenStreetMap (default) or Google Maps Embed API (with key)
+- **Storage**: SQLite3 for Rails internals; `settings.json` for user configuration
+
+## Deployment
+
+The application can be deployed via systemd or Docker on a Debian Linux server. It serves both the backend API and the frontend from a single Rails process.
+
+### systemd
+
+```ini
+[Unit]
+Description=WeatherBox
+After=network.target
+
+[Service]
+Type=simple
+User=weatherbox
+WorkingDirectory=/opt/weatherbox
+ExecStart=/usr/local/bin/bundle exec puma -C config/puma.rb
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### Docker
+
+```dockerfile
+FROM ruby:3.3
+WORKDIR /app
+COPY Gemfile Gemfile.lock ./
+RUN bundle install
+COPY . .
+EXPOSE 3000
+CMD ["bundle", "exec", "puma", "-C", "config/puma.rb"]
+```
