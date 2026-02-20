@@ -122,10 +122,14 @@ class WeatherPanel extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>${this._styles()}</style>
       <div class="weather-container">
-        ${this._renderCurrent(primary)}
-        ${this._renderHourly(primary)}
-        ${this._renderDaily(primary)}
-        ${additional.length > 0 ? this._renderAdditional(additional) : ""}
+        <div class="top-row">
+          ${this._renderCurrent(primary)}
+          ${this._renderHourly(primary)}
+        </div>
+        <div class="bottom-row">
+          ${this._renderDaily(primary)}
+          ${additional.length > 0 ? this._renderAdditional(additional) : ""}
+        </div>
       </div>
     `;
   }
@@ -167,7 +171,7 @@ class WeatherPanel extends HTMLElement {
     }));
 
     return `
-      <div class="section">
+      <div class="section hourly-section">
         <div class="section-title">Hourly Forecast</div>
         <div class="hourly-scroll">
           ${hours
@@ -267,6 +271,36 @@ class WeatherPanel extends HTMLElement {
         gap: 16px;
       }
 
+      .top-row {
+        display: flex;
+        gap: 16px;
+        align-items: stretch;
+      }
+
+      .top-row > .current-weather {
+        flex-shrink: 0;
+      }
+
+      .top-row > .section:last-child {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .bottom-row {
+        display: flex;
+        gap: 16px;
+        align-items: flex-start;
+      }
+
+      .bottom-row > .section:first-child {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .bottom-row > .section:last-child {
+        flex-shrink: 0;
+      }
+
       .loading, .error {
         display: flex;
         flex-direction: column;
@@ -343,6 +377,12 @@ class WeatherPanel extends HTMLElement {
       .detail-row { color: var(--wb-text-muted, #8899aa); }
 
       /* Hourly */
+      .hourly-section {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
       .hourly-scroll {
         display: flex;
         gap: 4px;
@@ -398,19 +438,20 @@ class WeatherPanel extends HTMLElement {
       .additional-list { display: flex; flex-direction: column; gap: 8px; }
 
       .additional-row {
-        display: grid;
-        grid-template-columns: 1fr 30px 50px 1fr;
+        display: flex;
         align-items: center;
+        gap: 8px;
         padding: 8px;
         background: var(--wb-surface-raised, #243044);
         border-radius: 8px;
         font-size: 14px;
+        white-space: nowrap;
       }
 
       .add-name { font-weight: 500; }
-      .add-emoji { text-align: center; font-size: 18px; }
-      .add-temp { font-weight: 600; text-align: right; padding-right: 12px; }
-      .add-desc { color: var(--wb-text-muted, #8899aa); }
+      .add-emoji { font-size: 18px; }
+      .add-temp { font-weight: 600; margin-left: auto; }
+      .add-desc { color: var(--wb-text-muted, #8899aa); display: none; }
     `;
   }
 }
