@@ -158,11 +158,11 @@ class CalendarPanel extends HTMLElement {
           </div>
         </div>
 
-        <div class="section">
+        <div class="section events-section">
           <div class="section-title">Upcoming Events</div>
           <div class="events-placeholder">
             <div class="placeholder-icon">
-              <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                 <rect width="18" height="18" x="3" y="4" rx="2" ry="2"/>
                 <line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/>
                 <line x1="3" x2="21" y1="10" y2="10"/>
@@ -228,8 +228,10 @@ class CalendarPanel extends HTMLElement {
       .calendar-container {
         padding: 16px;
         display: flex;
-        flex-direction: column;
         gap: 16px;
+        height: 100%;
+        box-sizing: border-box;
+        align-items: stretch;
       }
 
       /* Clock section */
@@ -238,6 +240,7 @@ class CalendarPanel extends HTMLElement {
         border-radius: 10px;
         padding: 20px;
         text-align: center;
+        flex-shrink: 0;
       }
 
       .main-clock {
@@ -300,6 +303,13 @@ class CalendarPanel extends HTMLElement {
         background: var(--wb-surface, #1a2332);
         border-radius: 10px;
         padding: 14px;
+        flex-shrink: 0;
+      }
+
+      .events-section {
+        flex: 1;
+        flex-shrink: 1;
+        min-width: 0;
       }
 
       .section-title {
@@ -351,8 +361,8 @@ class CalendarPanel extends HTMLElement {
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 12px;
-        padding: 20px;
+        gap: 8px;
+        padding: 12px;
         text-align: center;
       }
 
