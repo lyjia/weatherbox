@@ -8,6 +8,7 @@ class CalendarPanel extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._clockInterval = null;
+    this._currentDay = new Date().getDate();
   }
 
   connectedCallback() {
@@ -43,6 +44,16 @@ class CalendarPanel extends HTMLElement {
 
   _updateClocks() {
     const now = new Date();
+
+    // Detect day rollover and re-render the full panel (calendar grid, date)
+    const day = now.getDate();
+    if (day !== this._currentDay) {
+      this._currentDay = day;
+      this._stopClock();
+      this._render();
+      this._startClock();
+      return;
+    }
 
     // Update main clock
     const mainTime = this.shadowRoot.getElementById("main-time");

@@ -5,6 +5,9 @@
  */
 class WeatherPanel extends HTMLElement {
   // WMO weather codes -> description and emoji
+  /** Interval between automatic weather refreshes, in milliseconds. */
+  static REFRESH_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
+
   static WEATHER_CODES = {
     0: { desc: "Clear", emoji: "\u2600\ufe0f" },
     1: { desc: "Mostly Clear", emoji: "\ud83c\udf24\ufe0f" },
@@ -40,11 +43,53 @@ class WeatherPanel extends HTMLElement {
     this._data = null;
     this._loading = true;
     this._error = null;
+    this._refreshInterval = null;
+    this._midnightTimeout = null;
   }
 
   connectedCallback() {
     this._renderLoading();
     this._fetchWeather();
+    this._startRefreshTimers();
+  }
+
+  disconnectedCallback() {
+    this._stopRefreshTimers();
+  }
+
+  _startRefreshTimers() {
+    // Periodic refresh
+    this._refreshInterval = setInterval(
+      () => this._fetchWeather(),
+      WeatherPanel.REFRESH_INTERVAL_MS
+    );
+
+    // Schedule a refresh at the next midnight (day rollover)
+    this._scheduleMidnightRefresh();
+  }
+
+  _stopRefreshTimers() {
+    if (this._refreshInterval) {
+      clearInterval(this._refreshInterval);
+      this._refreshInterval = null;
+    }
+    if (this._midnightTimeout) {
+      clearTimeout(this._midnightTimeout);
+      this._midnightTimeout = null;
+    }
+  }
+
+  _scheduleMidnightRefresh() {
+    const now = new Date();
+    const midnight = new Date(now);
+    midnight.setDate(midnight.getDate() + 1);
+    midnight.setHours(0, 0, 0, 0);
+    const msUntilMidnight = midnight - now;
+
+    this._midnightTimeout = setTimeout(() => {
+      this._fetchWeather();
+      this._scheduleMidnightRefresh();
+    }, msUntilMidnight);
   }
 
   async _fetchWeather() {
