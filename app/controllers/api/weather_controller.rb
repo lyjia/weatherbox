@@ -1,14 +1,13 @@
 module Api
   class WeatherController < BaseController
     def index
-      # Try cached data first
-      weather_data = Rails.cache.read("weather_all")
+      # Cache key includes temperature unit so a settings change invalidates stale data
+      key = "weather_all:#{current_unit}"
+      weather_data = Rails.cache.read(key)
 
-      # Fetch fresh data if cache is empty
       if weather_data.nil?
         weather_data = Weatherbox::WeatherService.fetch_all
-        # Only cache successful results
-        Rails.cache.write("weather_all", weather_data, expires_in: cache_duration) if weather_data
+        Rails.cache.write(key, weather_data, expires_in: cache_duration) if weather_data
       end
 
       if weather_data
@@ -21,8 +20,16 @@ module Api
 
     private
 
+    def settings
+      @settings ||= Weatherbox::Settings.load
+    end
+
+    def current_unit
+      settings.dig(:weather, :temperature_unit) || "fahrenheit"
+    end
+
     def cache_duration
-      minutes = Weatherbox::Settings.load.dig(:weather, :update_interval_minutes) || 30
+      minutes = settings.dig(:weather, :update_interval_minutes) || 30
       minutes.minutes
     end
   end

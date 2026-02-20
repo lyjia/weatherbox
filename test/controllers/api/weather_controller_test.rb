@@ -2,6 +2,15 @@ require "test_helper"
 require "minitest/mock"
 
 class Api::WeatherControllerTest < ActionDispatch::IntegrationTest
+  private
+
+  def clear_weather_cache
+    unit = Weatherbox::Settings.load.dig(:weather, :temperature_unit) || "fahrenheit"
+    Rails.cache.delete("weather_all:#{unit}")
+  end
+
+  public
+
   test "GET /api/weather returns JSON" do
     get api_weather_index_path
 
@@ -14,7 +23,7 @@ class Api::WeatherControllerTest < ActionDispatch::IntegrationTest
   test "GET /api/weather returns error message when API is unreachable" do
     # Stub the service to return nil (simulating API failure)
     Weatherbox::WeatherService.stub(:fetch_all, nil) do
-      Rails.cache.delete("weather_all")
+      clear_weather_cache
       get api_weather_index_path
 
       assert_response :service_unavailable
@@ -33,7 +42,7 @@ class Api::WeatherControllerTest < ActionDispatch::IntegrationTest
     }
 
     Weatherbox::WeatherService.stub(:fetch_all, mock_data) do
-      Rails.cache.delete("weather_all")
+      clear_weather_cache
       get api_weather_index_path
 
       assert_response :success
