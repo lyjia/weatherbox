@@ -30,7 +30,7 @@ Open `http://localhost:3000` in a browser. On first run, a `settings.json` file 
 
 All user preferences are stored in `settings.json` at the project root. This file is auto-created with defaults on first run.
 
-Settings are grouped by panel under four top-level keys: `global`, `weather`, `map`, and `calendar`.
+Settings are grouped into five top-level keys: `global`, `weather`, `map`, `calendar`, and `kiosk`.
 
 **Global** (`global`)
 
@@ -64,6 +64,18 @@ Settings are grouped by panel under four top-level keys: `global`, `weather`, `m
 | `google_calendar_api_key` | String | `null` | API key for accessing public Google Calendars. |
 | `google_service_account_file` | String | `null` | Path to a service account credentials JSON file for private calendar access. |
 | `update_interval_minutes` | Integer | `5` | How often to refresh calendar event data (in minutes). |
+
+**Kiosk** (`kiosk`)
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `display_output` | String | `"auto"` | xrandr output name (e.g., `"HDMI-1"`). `"auto"` detects the first connected output. |
+| `rotation` | String | `"normal"` | Display rotation: `"normal"`, `"left"`, `"right"`, or `"inverted"`. |
+| `url` | String | `"http://localhost:3000"` | URL that Firefox opens in kiosk mode. |
+| `install_path` | String | `"/opt/weatherbox"` | Application install directory on the kiosk device. |
+| `kiosk_user` | String | `"weatherbox-kiosk"` | System user that runs the X display session. |
+| `app_user` | String | `"weatherbox"` | System user that runs the Rails application. |
+| `reboot_time` | String | `"03:00"` | Time for unattended-upgrade conditional reboot (24h format). |
 
 Example `settings.json`:
 
@@ -176,4 +188,53 @@ RUN bundle install
 COPY . .
 EXPOSE 3000
 CMD ["bundle", "exec", "puma", "-C", "config/puma.rb"]
+```
+
+### Kiosk Deployment (Debian 13)
+
+An automated setup script converts a fresh Debian 13 install (with SSH configured) into a dedicated WeatherBox kiosk. No desktop environment is required beforehand.
+
+**Prerequisites:**
+
+- Fresh Debian 13 ("Trixie") installation with SSH access
+- Internet connectivity
+- Root access
+
+**Setup:**
+
+1. Get the code onto the machine (e.g., `git clone` or `scp`).
+2. Optionally pre-configure `settings.json` with a `kiosk` section (see Kiosk settings above). Any missing values will be prompted interactively.
+3. Run the setup script:
+
+```bash
+sudo script/initial_setup.sh
+```
+
+The bootstrap shim installs Ruby if needed, then runs `initial_setup.rb`, which:
+
+- Installs X11, Firefox ESR, MATE desktop, and build dependencies
+- Creates `weatherbox` (app) and `weatherbox-kiosk` (display) system users
+- Deploys the application to `/opt/weatherbox`
+- Configures journald for volatile (tmpfs) storage to reduce SSD wear
+- Sets up Firefox ESR policies (no update prompts, no first-run wizard)
+- Creates systemd services for the Rails app and kiosk display
+- Enables unattended security upgrades with conditional reboot
+
+The script is idempotent and safe to re-run.
+
+**Managing the kiosk:**
+
+```bash
+# Start/stop the kiosk display
+sudo systemctl start weatherbox-kiosk
+sudo systemctl stop weatherbox-kiosk
+
+# Switch between kiosk (Firefox fullscreen) and MATE desktop
+sudo /opt/weatherbox/script/kiosk-switch.sh kiosk
+sudo /opt/weatherbox/script/kiosk-switch.sh mate
+sudo /opt/weatherbox/script/kiosk-switch.sh status
+
+# View application logs (stored in volatile journal)
+journalctl -u weatherbox -f
+journalctl -u weatherbox-kiosk -f
 ```
