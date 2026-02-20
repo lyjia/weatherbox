@@ -1,18 +1,24 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# WeatherBox Kiosk Initial Setup Script
+# WeatherBox Initial Setup Script
 #
 # Converts a fresh Debian 13 install (with SSH configured) into a fully
 # operational WeatherBox kiosk. Idempotent: safe to re-run at any time.
 #
-# Usage: sudo ruby script/initial_setup.rb
-#    or: sudo script/initial_setup.sh  (bootstrap shim that installs Ruby first)
+# Usage: sudo ruby script/initial_setup.rb [--server-only]
+#    or: sudo script/initial_setup.sh [--server-only]
+#
+# Modes:
+#   (default)       Full kiosk setup: Rails app + X11 + Firefox kiosk display
+#   --server-only   Rails server only: no X11, no display, no kiosk user
 
 require "json"
 require "fileutils"
 require "open3"
 require "digest"
+
+SERVER_ONLY = ARGV.include?("--server-only")
 
 # -- Constants ----------------------------------------------------------------
 
@@ -27,14 +33,18 @@ MIN_RUBY_VERSION   = "3.3"
 APP_USER           = "weatherbox"
 KIOSK_USER         = "weatherbox-kiosk"
 
-SYSTEM_PACKAGES    = %w[
+SERVER_PACKAGES    = %w[
+  build-essential libsqlite3-dev libffi-dev libyaml-dev
+  ruby ruby-dev
+  jq curl
+  unattended-upgrades apt-listchanges
+].freeze
+
+KIOSK_PACKAGES     = %w[
   xserver-xorg xinit x11-xserver-utils
   firefox-esr
   mate-desktop-environment-core
-  build-essential libsqlite3-dev libffi-dev libyaml-dev
-  ruby ruby-dev
-  unclutter jq curl
-  unattended-upgrades apt-listchanges
+  unclutter
 ].freeze
 
 DISPLAY_MANAGERS   = %w[gdm gdm3 lightdm sddm].freeze
@@ -210,43 +220,46 @@ def phase_preflight
   end
   ok(phase, "Internet connectivity confirmed")
 
-  # Load or create kiosk config
+  # Load or create settings
   settings = load_settings
-  kiosk = settings["kiosk"] || {}
 
-  # Detect display output
-  if kiosk["display_output"].nil? || kiosk["display_output"] == "auto"
-    detected = detect_display_outputs
-    if detected.length == 1
-      kiosk["display_output"] = detected.first
-      log(phase, "Auto-detected display output: #{detected.first}")
-    elsif detected.length > 1
-      kiosk["display_output"] = prompt_choice(
-        "Multiple display outputs detected. Select one:", detected, phase: phase
-      )
-    else
-      log(phase, "No connected display outputs detected; keeping 'auto'")
-      kiosk["display_output"] = "auto"
+  unless SERVER_ONLY
+    kiosk = settings["kiosk"] || {}
+
+    # Detect display output
+    if kiosk["display_output"].nil? || kiosk["display_output"] == "auto"
+      detected = detect_display_outputs
+      if detected.length == 1
+        kiosk["display_output"] = detected.first
+        log(phase, "Auto-detected display output: #{detected.first}")
+      elsif detected.length > 1
+        kiosk["display_output"] = prompt_choice(
+          "Multiple display outputs detected. Select one:", detected, phase: phase
+        )
+      else
+        log(phase, "No connected display outputs detected; keeping 'auto'")
+        kiosk["display_output"] = "auto"
+      end
     end
+
+    # Prompt for rotation
+    if kiosk["rotation"].nil? || (interactive? && kiosk["rotation"] == "normal")
+      kiosk["rotation"] = prompt_choice(
+        "Select display rotation:", ROTATION_VALUES, phase: phase
+      )
+    end
+
+    # Apply defaults for any missing keys
+    kiosk["url"]          ||= "http://localhost:3000"
+    kiosk["install_path"] ||= INSTALL_PATH
+    kiosk["kiosk_user"]   ||= KIOSK_USER
+    kiosk["app_user"]     ||= APP_USER
+    kiosk["reboot_time"]  ||= "03:00"
+
+    settings["kiosk"] = kiosk
+    save_settings(settings)
+    ok(phase, "Kiosk configuration saved to #{SETTINGS_FILE}")
   end
-
-  # Prompt for rotation
-  if kiosk["rotation"].nil? || (interactive? && kiosk["rotation"] == "normal")
-    kiosk["rotation"] = prompt_choice(
-      "Select display rotation:", ROTATION_VALUES, phase: phase
-    )
-  end
-
-  # Apply defaults for any missing keys
-  kiosk["url"]          ||= "http://localhost:3000"
-  kiosk["install_path"] ||= INSTALL_PATH
-  kiosk["kiosk_user"]   ||= KIOSK_USER
-  kiosk["app_user"]     ||= APP_USER
-  kiosk["reboot_time"]  ||= "03:00"
-
-  settings["kiosk"] = kiosk
-  save_settings(settings)
-  ok(phase, "Kiosk configuration saved to #{SETTINGS_FILE}")
 
   settings
 end
@@ -286,7 +299,8 @@ def phase_packages
   log(phase, "Installing system packages...")
 
   run("apt-get update", phase: phase)
-  ensure_package(SYSTEM_PACKAGES, phase: phase)
+  packages = SERVER_ONLY ? SERVER_PACKAGES : SERVER_PACKAGES + KIOSK_PACKAGES
+  ensure_package(packages, phase: phase)
 
   # Verify Ruby version
   ruby_version = run("ruby -e 'puts RUBY_VERSION'", phase: phase)
@@ -308,7 +322,6 @@ end
 
 def phase_application(settings)
   phase = "APP"
-  kiosk = settings["kiosk"]
 
   # Create application user
   ensure_user(APP_USER,
@@ -317,13 +330,15 @@ def phase_application(settings)
     phase: phase
   )
 
-  # Create kiosk display user
-  ensure_user(KIOSK_USER,
-    home: "/home/#{KIOSK_USER}",
-    shell: "/usr/sbin/nologin",
-    groups: %w[video input],
-    phase: phase
-  )
+  # Create kiosk display user (not needed in server-only mode)
+  unless SERVER_ONLY
+    ensure_user(KIOSK_USER,
+      home: "/home/#{KIOSK_USER}",
+      shell: "/usr/sbin/nologin",
+      groups: %w[video input],
+      phase: phase
+    )
+  end
 
   # Copy application files if not already at install path
   if PROJECT_DIR != INSTALL_PATH
@@ -480,65 +495,69 @@ def phase_services
   UNIT
   ensure_file("/etc/systemd/system/weatherbox.service", weatherbox_service, phase: phase)
 
-  # Kiosk display service (X + Firefox)
-  kiosk_service = <<~UNIT
-    [Unit]
-    Description=WeatherBox Kiosk Display
-    After=weatherbox.service
-    Wants=weatherbox.service
-    Conflicts=weatherbox-mate.service
+  unless SERVER_ONLY
+    # Kiosk display service (X + Firefox)
+    kiosk_service = <<~UNIT
+      [Unit]
+      Description=WeatherBox Kiosk Display
+      After=weatherbox.service
+      Wants=weatherbox.service
+      Conflicts=weatherbox-mate.service
 
-    [Service]
-    Type=simple
-    User=#{KIOSK_USER}
-    Environment=HOME=/home/#{KIOSK_USER}
-    PAMName=login
-    TTYPath=/dev/tty7
-    StandardInput=tty
-    StandardOutput=journal
-    StandardError=journal
-    ExecStart=/usr/bin/xinit #{INSTALL_PATH}/script/kiosk-session.sh -- :0 vt7 -keeptty -noreset
-    Restart=always
-    RestartSec=3
+      [Service]
+      Type=simple
+      User=#{KIOSK_USER}
+      Environment=HOME=/home/#{KIOSK_USER}
+      PAMName=login
+      TTYPath=/dev/tty7
+      StandardInput=tty
+      StandardOutput=journal
+      StandardError=journal
+      ExecStart=/usr/bin/xinit #{INSTALL_PATH}/script/kiosk-session.sh -- :0 vt7 -keeptty -noreset
+      Restart=always
+      RestartSec=3
 
-    [Install]
-    WantedBy=graphical.target
-  UNIT
-  ensure_file("/etc/systemd/system/weatherbox-kiosk.service", kiosk_service, phase: phase)
+      [Install]
+      WantedBy=graphical.target
+    UNIT
+    ensure_file("/etc/systemd/system/weatherbox-kiosk.service", kiosk_service, phase: phase)
 
-  # MATE desktop service
-  mate_service = <<~UNIT
-    [Unit]
-    Description=WeatherBox MATE Desktop
-    After=weatherbox.service
-    Wants=weatherbox.service
-    Conflicts=weatherbox-kiosk.service
+    # MATE desktop service
+    mate_service = <<~UNIT
+      [Unit]
+      Description=WeatherBox MATE Desktop
+      After=weatherbox.service
+      Wants=weatherbox.service
+      Conflicts=weatherbox-kiosk.service
 
-    [Service]
-    Type=simple
-    User=#{KIOSK_USER}
-    Environment=HOME=/home/#{KIOSK_USER}
-    PAMName=login
-    TTYPath=/dev/tty7
-    StandardInput=tty
-    StandardOutput=journal
-    StandardError=journal
-    ExecStart=/usr/bin/xinit #{INSTALL_PATH}/script/mate-session.sh -- :0 vt7 -keeptty -noreset
-    Restart=on-failure
-    RestartSec=3
+      [Service]
+      Type=simple
+      User=#{KIOSK_USER}
+      Environment=HOME=/home/#{KIOSK_USER}
+      PAMName=login
+      TTYPath=/dev/tty7
+      StandardInput=tty
+      StandardOutput=journal
+      StandardError=journal
+      ExecStart=/usr/bin/xinit #{INSTALL_PATH}/script/mate-session.sh -- :0 vt7 -keeptty -noreset
+      Restart=on-failure
+      RestartSec=3
 
-    [Install]
-    WantedBy=graphical.target
-  UNIT
-  ensure_file("/etc/systemd/system/weatherbox-mate.service", mate_service, phase: phase)
+      [Install]
+      WantedBy=graphical.target
+    UNIT
+    ensure_file("/etc/systemd/system/weatherbox-mate.service", mate_service, phase: phase)
+  end
 
   run("systemctl daemon-reload", phase: phase)
 
   ensure_service("weatherbox.service", enabled: true, phase: phase)
-  ensure_service("weatherbox-kiosk.service", enabled: true, phase: phase)
 
-  run("systemctl set-default graphical.target", phase: phase, abort_on_fail: false)
-  ok(phase, "Default target set to graphical.target")
+  unless SERVER_ONLY
+    ensure_service("weatherbox-kiosk.service", enabled: true, phase: phase)
+    run("systemctl set-default graphical.target", phase: phase, abort_on_fail: false)
+    ok(phase, "Default target set to graphical.target")
+  end
 end
 
 # -- Phase 7: Unattended Upgrades --------------------------------------------
@@ -588,25 +607,36 @@ def phase_verify
   end
 
   # Print summary
+  mode_label = SERVER_ONLY ? "Server" : "Kiosk"
   puts
   puts "=" * 60
-  puts "  WeatherBox Kiosk Setup Complete"
+  puts "  WeatherBox #{mode_label} Setup Complete"
   puts "=" * 60
   puts
   puts "  Application path:  #{INSTALL_PATH}"
   puts "  App user:          #{APP_USER}"
-  puts "  Kiosk user:        #{KIOSK_USER}"
-  puts "  Services enabled:  weatherbox, weatherbox-kiosk"
-  puts "  Reboot schedule:   #{load_settings.dig('kiosk', 'reboot_time') || '03:00'}"
-  puts
-  puts "  Manage the kiosk:"
-  puts "    sudo systemctl start|stop weatherbox-kiosk"
-  puts "    sudo #{INSTALL_PATH}/script/kiosk-switch.sh kiosk|mate|status"
+
+  if SERVER_ONLY
+    puts "  Services enabled:  weatherbox"
+    puts
+    puts "  Manage the server:"
+    puts "    sudo systemctl start|stop weatherbox"
+    puts "    journalctl -u weatherbox -f"
+  else
+    puts "  Kiosk user:        #{KIOSK_USER}"
+    puts "  Services enabled:  weatherbox, weatherbox-kiosk"
+    puts "  Reboot schedule:   #{load_settings.dig('kiosk', 'reboot_time') || '03:00'}"
+    puts
+    puts "  Manage the kiosk:"
+    puts "    sudo systemctl start|stop weatherbox-kiosk"
+    puts "    sudo #{INSTALL_PATH}/script/kiosk-switch.sh kiosk|mate|status"
+  end
+
   puts
   puts "=" * 60
 
-  # Offer to start kiosk now
-  if interactive?
+  # Offer to start kiosk now (full mode only)
+  if !SERVER_ONLY && interactive?
     answer = prompt("Start kiosk display now? (Y/n)")
     if answer.nil? || answer.empty? || answer.downcase == "y"
       run("systemctl start weatherbox-kiosk.service", phase: phase)
@@ -618,14 +648,15 @@ end
 # -- Main ---------------------------------------------------------------------
 
 def main
-  puts "WeatherBox Kiosk Setup"
+  mode_label = SERVER_ONLY ? "Server-Only" : "Kiosk"
+  puts "WeatherBox #{mode_label} Setup"
   puts "-" * 40
 
   settings = phase_preflight
   phase_packages
   phase_application(settings)
   phase_logging
-  phase_display
+  phase_display unless SERVER_ONLY
   phase_services
   phase_upgrades(settings)
   phase_verify
