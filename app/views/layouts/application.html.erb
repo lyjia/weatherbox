@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html>
   <head>
-    <title><%= content_for(:title) || "Weatherbox" %></title>
-    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title><%= content_for(:title) || "WeatherBox" %></title>
+    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
     <%= csrf_meta_tags %>
@@ -10,18 +10,25 @@
 
     <%= yield :head %>
 
-    <%# Enable PWA manifest for installable apps (make sure to enable in config/routes.rb too!) %>
-    <%#= tag.link rel: "manifest", href: pwa_manifest_path(format: :json) %>
-
     <link rel="icon" href="/icon.png" type="image/png">
     <link rel="icon" href="/icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="/icon.png">
 
-    <%# Includes all stylesheet files in app/assets/stylesheets %>
+    <%# Shoelace Web Components library (dark theme) %>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.19.1/cdn/themes/dark.css">
+    <script type="module" src="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.19.1/cdn/shoelace-autoloader.js"></script>
+
+    <%# Application styles %>
     <%= stylesheet_link_tag :app %>
+
+    <%# Application components - order matters: dependencies first %>
+    <%= javascript_include_tag "components/calendar-panel", type: "module" %>
+    <%= javascript_include_tag "components/map-panel", type: "module" %>
+    <%= javascript_include_tag "components/weather-panel", type: "module" %>
+    <%= javascript_include_tag "weatherbox-app", type: "module" %>
   </head>
 
-  <body>
+  <body class="sl-theme-dark">
     <%= yield %>
   </body>
 </html>

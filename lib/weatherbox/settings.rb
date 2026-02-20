@@ -1,0 +1,53 @@
+module Weatherbox
+  # Manages application settings stored in settings.json at the project root.
+  # Creates the file with defaults if it does not exist.
+  class Settings
+    SETTINGS_PATH = Rails.root.join("settings.json").freeze
+
+    DEFAULTS = {
+      location: {
+        name: "Seattle, WA",
+        latitude: 47.6062,
+        longitude: -122.3321
+      },
+      additional_locations: [
+        { name: "New York, NY", latitude: 40.7128, longitude: -74.0060 },
+        { name: "Los Angeles, CA", latitude: 34.0522, longitude: -118.2437 }
+      ],
+      google_maps_api_key: nil,
+      world_clocks: [
+        { label: "NYC", timezone: "America/New_York" },
+        { label: "London", timezone: "Europe/London" },
+        { label: "Tokyo", timezone: "Asia/Tokyo" }
+      ],
+      weather_update_interval_minutes: 30,
+      temperature_unit: "fahrenheit",
+      map_zoom: 10
+    }.freeze
+
+    class << self
+      def load
+        create_default! unless File.exist?(SETTINGS_PATH)
+        data = JSON.parse(File.read(SETTINGS_PATH), symbolize_names: true)
+        DEFAULTS.deep_merge(data)
+      end
+
+      def save(settings)
+        File.write(SETTINGS_PATH, JSON.pretty_generate(settings))
+      end
+
+      def update(updates)
+        current = load
+        merged = current.deep_merge(updates)
+        save(merged)
+        merged
+      end
+
+      private
+
+      def create_default!
+        save(DEFAULTS)
+      end
+    end
+  end
+end
