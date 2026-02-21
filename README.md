@@ -292,3 +292,19 @@ cp /path/to/etc/debian-unattended/repack_iso.sh .
 4. The script produces `debian-trixie-preseeded.iso` in the same directory. Write it to an SD card or USB drive using [Rufus](https://rufus.ie/) (select **DD image** mode, not ISO mode) or [balenaEtcher](https://etcher.balena.io/).
 
 5. Boot the target device from the media. The installer runs unattended and reboots into a minimal Debian system with SSH enabled. Then proceed with `initial_setup.sh` above.
+
+**Alternative: adding preseed to an existing install disk**
+
+If you already have a Debian installer on a microSD card or USB drive (e.g., written by Rufus in ISO mode), you can add the preseed file directly without repacking:
+
+1. Open the drive in Windows Explorer and copy `preseed.cfg` to the root of the partition (alongside `isolinux/`, `boot/`, etc.).
+
+2. At the Debian installer boot menu, press **Tab** (BIOS/ISOLINUX) or **e** (UEFI/GRUB) to edit the boot entry. Append the following to the kernel command line:
+
+```
+auto=true priority=critical preseed/file=/cdrom/preseed.cfg
+```
+
+3. Press **Enter** (BIOS) or **Ctrl+X** (UEFI) to boot. The installer will proceed unattended using the preseed answers.
+
+This approach avoids the repack step but requires the one-time manual edit at the boot prompt.
