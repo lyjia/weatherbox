@@ -38,7 +38,7 @@ end
 # -- Constants ----------------------------------------------------------------
 
 INSTALL_PATH       = "/opt/weatherbox"
-SETTINGS_FILE      = File.join(INSTALL_PATH, "settings.json")
+SETTINGS_FILE      = File.join(INSTALL_PATH, "setup.json")
 ENV_FILE           = File.join(INSTALL_PATH, ".env")
 SCRIPT_DIR         = File.expand_path(File.dirname(__FILE__))
 PROJECT_DIR        = File.expand_path("..", SCRIPT_DIR)
@@ -242,46 +242,43 @@ def phase_preflight
   settings = load_settings
 
   if setup_kiosk?
-    kiosk = settings["kiosk"] || {}
-
     # Detect display output
-    if kiosk["display_output"].nil? || kiosk["display_output"] == "auto"
+    if settings["display_output"].nil? || settings["display_output"] == "auto"
       detected = detect_display_outputs
       if detected.length == 1
-        kiosk["display_output"] = detected.first
+        settings["display_output"] = detected.first
         log(phase, "Auto-detected display output: #{detected.first}")
       elsif detected.length > 1
-        kiosk["display_output"] = prompt_choice(
+        settings["display_output"] = prompt_choice(
           "Multiple display outputs detected. Select one:", detected, phase: phase
         )
       else
         log(phase, "No connected display outputs detected; keeping 'auto'")
-        kiosk["display_output"] = "auto"
+        settings["display_output"] = "auto"
       end
     end
 
     # Prompt for rotation
-    if kiosk["rotation"].nil? || (interactive? && kiosk["rotation"] == "normal")
-      kiosk["rotation"] = prompt_choice(
+    if settings["rotation"].nil? || (interactive? && settings["rotation"] == "normal")
+      settings["rotation"] = prompt_choice(
         "Select display rotation:", ROTATION_VALUES, phase: phase
       )
     end
 
     # In kiosk-only mode, prompt for the server URL since it may not be localhost
     if MODE == :kiosk
-      default_url = kiosk["url"] || "http://localhost:3000"
-      kiosk["url"] = prompt("WeatherBox server URL", default: default_url)
+      default_url = settings["url"] || "http://localhost:3000"
+      settings["url"] = prompt("WeatherBox server URL", default: default_url)
     else
-      kiosk["url"] ||= "http://localhost:3000"
+      settings["url"] ||= "http://localhost:3000"
     end
 
     # Apply defaults for any missing keys
-    kiosk["install_path"] ||= INSTALL_PATH
-    kiosk["kiosk_user"]   ||= KIOSK_USER
-    kiosk["app_user"]     ||= APP_USER
-    kiosk["reboot_time"]  ||= "03:00"
+    settings["install_path"] ||= INSTALL_PATH
+    settings["kiosk_user"]   ||= KIOSK_USER
+    settings["app_user"]     ||= APP_USER
+    settings["reboot_time"]  ||= "03:00"
 
-    settings["kiosk"] = kiosk
     save_settings(settings)
     ok(phase, "Kiosk configuration saved to #{SETTINGS_FILE}")
   end
@@ -611,7 +608,7 @@ def phase_upgrades(settings)
 
   run("dpkg-reconfigure -f noninteractive unattended-upgrades", phase: phase, abort_on_fail: false)
 
-  reboot_time = settings.dig("kiosk", "reboot_time") || "03:00"
+  reboot_time = settings["reboot_time"] || "03:00"
 
   upgrade_conf = <<~CONF
     Unattended-Upgrade::Origins-Pattern { "origin=Debian,codename=trixie,label=Debian-Security"; };
@@ -666,14 +663,14 @@ def phase_verify
 
   if setup_kiosk?
     puts "  Kiosk user:        #{KIOSK_USER}"
-    puts "  Kiosk URL:         #{load_settings.dig('kiosk', 'url') || 'http://localhost:3000'}"
+    puts "  Kiosk URL:         #{load_settings['url'] || 'http://localhost:3000'}"
   end
 
   services = []
   services << "weatherbox" if setup_server?
   services << "weatherbox-kiosk" if setup_kiosk?
   puts "  Services enabled:  #{services.join(', ')}"
-  puts "  Reboot schedule:   #{load_settings.dig('kiosk', 'reboot_time') || '03:00'}"
+  puts "  Reboot schedule:   #{load_settings['reboot_time'] || '03:00'}"
   puts
 
   if setup_server?

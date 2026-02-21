@@ -34,15 +34,6 @@ module Weatherbox
         google_calendar_api_key: nil,
         google_service_account_file: nil,
         update_interval_minutes: 5
-      },
-      kiosk: {
-        display_output: "auto",
-        rotation: "normal",
-        url: Weatherbox::Constants::KIOSK_DEFAULT_URL,
-        install_path: Weatherbox::Constants::KIOSK_INSTALL_PATH,
-        kiosk_user: Weatherbox::Constants::KIOSK_DISPLAY_USER,
-        app_user: Weatherbox::Constants::KIOSK_APP_USER,
-        reboot_time: Weatherbox::Constants::KIOSK_DEFAULT_REBOOT_TIME
       }
     }.freeze
 

@@ -30,7 +30,7 @@ Open `http://localhost:3000` in a browser. On first run, a `settings.json` file 
 
 All user preferences are stored in `settings.json` at the project root. This file is auto-created with defaults on first run.
 
-Settings are grouped into five top-level keys: `global`, `weather`, `map`, `calendar`, and `kiosk`.
+Settings are grouped into four top-level keys: `global`, `weather`, `map`, and `calendar`.
 
 **Global** (`global`)
 
@@ -65,18 +65,6 @@ Settings are grouped into five top-level keys: `global`, `weather`, `map`, `cale
 | `google_service_account_file` | String | `null` | Path to a service account credentials JSON file for private calendar access. |
 | `update_interval_minutes` | Integer | `5` | How often to refresh calendar event data (in minutes). |
 
-**Kiosk** (`kiosk`)
-
-| Setting | Type | Default | Description |
-|---------|------|---------|-------------|
-| `display_output` | String | `"auto"` | xrandr output name (e.g., `"HDMI-1"`). `"auto"` detects the first connected output. |
-| `rotation` | String | `"normal"` | Display rotation: `"normal"`, `"left"`, `"right"`, or `"inverted"`. |
-| `url` | String | `"http://localhost:3000"` | URL that Firefox opens in kiosk mode. |
-| `install_path` | String | `"/opt/weatherbox"` | Application install directory on the kiosk device. |
-| `kiosk_user` | String | `"weatherbox-kiosk"` | System user that runs the X display session. |
-| `app_user` | String | `"weatherbox"` | System user that runs the Rails application. |
-| `reboot_time` | String | `"03:00"` | Time for unattended-upgrade conditional reboot (24h format). |
-
 Example `settings.json`:
 
 ```json
@@ -109,6 +97,34 @@ Example `settings.json`:
     "google_service_account_file": null,
     "update_interval_minutes": 5
   }
+}
+```
+
+### Kiosk Configuration (setup.json)
+
+Kiosk and deployment settings are stored separately in `setup.json` at the install path (typically `/opt/weatherbox/setup.json`). This file is created by `script/initial_setup.rb` during kiosk provisioning. Keys are flat (no nesting).
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `display_output` | String | `"auto"` | xrandr output name (e.g., `"HDMI-1"`). `"auto"` detects the first connected output. |
+| `rotation` | String | `"normal"` | Display rotation: `"normal"`, `"left"`, `"right"`, or `"inverted"`. |
+| `url` | String | `"http://localhost:3000"` | URL that Firefox opens in kiosk mode. |
+| `install_path` | String | `"/opt/weatherbox"` | Application install directory on the kiosk device. |
+| `kiosk_user` | String | `"weatherbox-kiosk"` | System user that runs the X display session. |
+| `app_user` | String | `"weatherbox"` | System user that runs the Rails application. |
+| `reboot_time` | String | `"03:00"` | Time for unattended-upgrade conditional reboot (24h format). |
+
+Example `setup.json`:
+
+```json
+{
+  "display_output": "HDMI-1",
+  "rotation": "left",
+  "url": "http://localhost:3000",
+  "install_path": "/opt/weatherbox",
+  "kiosk_user": "weatherbox-kiosk",
+  "app_user": "weatherbox",
+  "reboot_time": "03:00"
 }
 ```
 
@@ -203,7 +219,7 @@ An automated setup script converts a fresh Debian 13 install (with SSH configure
 **Setup:**
 
 1. Get the code onto the machine (e.g., `git clone` or `scp`).
-2. Optionally pre-configure `settings.json` with a `kiosk` section (see Kiosk settings above). Any missing values will be prompted interactively.
+2. Optionally pre-configure `setup.json` at the install path (see Kiosk Configuration above). Any missing values will be prompted interactively.
 3. Run the setup script:
 
 ```bash

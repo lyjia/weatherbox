@@ -12,6 +12,7 @@
 
 # User-specific settings (auto-created on first run)
 /settings.json
+/setup.json
 
 # Ignore all logfiles and tempfiles.
 /log/*

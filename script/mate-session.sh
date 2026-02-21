@@ -4,10 +4,10 @@
 
 set -euo pipefail
 
-SETTINGS_FILE="/opt/weatherbox/settings.json"
+SETTINGS_FILE="/opt/weatherbox/setup.json"
 
-OUTPUT=$(jq -r '.kiosk.display_output // "auto"' "$SETTINGS_FILE")
-ROTATION=$(jq -r '.kiosk.rotation // "normal"' "$SETTINGS_FILE")
+OUTPUT=$(jq -r '.display_output // "auto"' "$SETTINGS_FILE")
+ROTATION=$(jq -r '.rotation // "normal"' "$SETTINGS_FILE")
 
 # Apply display rotation
 if [ "$OUTPUT" != "auto" ]; then
