@@ -254,9 +254,13 @@ journalctl -u weatherbox -f
 journalctl -u weatherbox-kiosk -f
 ```
 
-#### Building an Unattended Install Image
+### Building an Unattended-Install Debian 13 Image
 
 The `etc/debian-unattended/` directory contains files for creating a preseeded Debian 13 ISO that installs hands-free. This produces a minimal Debian system with SSH access, ready for `initial_setup.sh`.
+
+Note: to run this you will want to acquire the full DVD image at https://gemmei.ftp.acc.umu.se/debian-cd/current/amd64/iso-dvd/debian-13.3.0-amd64-DVD-1.iso . You can probably use netinst or similar, but I havent tested -- but the full installer eliminates any need for network connectivity during install.
+
+Note 2: if you are on Windows, you can run these commands from WSL.
 
 **Files:**
 
