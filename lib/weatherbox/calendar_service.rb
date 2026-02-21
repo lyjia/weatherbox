@@ -18,19 +18,21 @@ module Weatherbox
     class << self
       # Returns { events: [...], colors: {...} } or nil if not configured / on failure.
       def fetch_events
-        settings = Weatherbox::Settings.load[:calendar]
-        calendar_id = settings[:google_calendar_id]
-        return nil if calendar_id.nil?
+        Rails.cache.fetch("weatherbox:calendar_events", expires_in: Weatherbox::Constants::RESPONSE_CACHE_TTL) do
+          settings = Weatherbox::Settings.load[:calendar]
+          calendar_id = settings[:google_calendar_id]
+          next nil if calendar_id.nil?
 
-        auth = resolve_auth(settings)
-        return nil if auth.nil?
+          auth = resolve_auth(settings)
+          next nil if auth.nil?
 
-        events = fetch_event_list(calendar_id, auth)
-        return nil if events.nil?
+          events = fetch_event_list(calendar_id, auth)
+          next nil if events.nil?
 
-        colors = fetch_colors(auth)
+          colors = fetch_colors(auth)
 
-        { events: events, colors: colors }
+          { events: events, colors: colors }
+        end
       end
 
       private

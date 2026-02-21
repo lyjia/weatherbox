@@ -3,7 +3,6 @@ require "json"
 
 module Weatherbox
   # Fetches weather data from the Open-Meteo API (free, no key required).
-  # Caches results in memory for the configured update interval.
   class WeatherService
     OPEN_METEO_BASE = "https://api.open-meteo.com/v1/forecast"
 
@@ -81,32 +80,34 @@ module Weatherbox
       # Fetch weather for all configured locations (primary + additional).
       # Returns nil if the primary location fetch fails entirely.
       def fetch_all
-        settings = Weatherbox::Settings.load
-        unit = settings[:weather][:temperature_unit]
+        Rails.cache.fetch("weatherbox:weather_all", expires_in: Weatherbox::Constants::RESPONSE_CACHE_TTL) do
+          settings = Weatherbox::Settings.load
+          unit = settings[:weather][:temperature_unit]
 
-        primary = settings[:global][:location]
-        primary_weather = fetch_weather(
-          latitude: primary[:latitude],
-          longitude: primary[:longitude],
-          temperature_unit: unit
-        )
+          primary = settings[:global][:location]
+          primary_weather = fetch_weather(
+            latitude: primary[:latitude],
+            longitude: primary[:longitude],
+            temperature_unit: unit
+          )
 
-        # If primary fetch failed, return nil so the controller can respond with an error
-        return nil if primary_weather.nil?
+          # If primary fetch failed, return nil so the controller can respond with an error
+          next nil if primary_weather.nil?
 
-        {
-          primary: { location: primary, weather: primary_weather },
-          additional: settings[:weather][:additional_locations].map do |loc|
-            {
-              location: loc,
-              weather: fetch_weather(
-                latitude: loc[:latitude],
-                longitude: loc[:longitude],
-                temperature_unit: unit
-              )
-            }
-          end
-        }
+          {
+            primary: { location: primary, weather: primary_weather },
+            additional: settings[:weather][:additional_locations].map do |loc|
+              {
+                location: loc,
+                weather: fetch_weather(
+                  latitude: loc[:latitude],
+                  longitude: loc[:longitude],
+                  temperature_unit: unit
+                )
+              }
+            end
+          }
+        end
       end
 
       private
