@@ -253,3 +253,38 @@ sudo /opt/weatherbox/script/kiosk-switch.sh status
 journalctl -u weatherbox -f
 journalctl -u weatherbox-kiosk -f
 ```
+
+#### Building an Unattended Install Image
+
+The `etc/debian-unattended/` directory contains files for creating a preseeded Debian 13 ISO that installs hands-free. This produces a minimal Debian system with SSH access, ready for `initial_setup.sh`.
+
+**Files:**
+
+- `preseed.cfg` — Debian preseed answers (locale, partitioning, user account, SSH key injection). Edit the `CHANGEME` and `PASTE_YOUR_SSH_PUBLIC_KEY_HERE` placeholders before use; see the comment block at the top of the file for details.
+- `repack_iso.sh` — Extracts a stock Debian ISO, injects the preseed, patches the BIOS/UEFI boot configs for automatic installation, and rebuilds the ISO.
+
+**Steps (from WSL):**
+
+1. Install the dependency:
+
+```bash
+sudo apt install xorriso
+```
+
+2. Copy `preseed.cfg` and `repack_iso.sh` to the same directory as your Debian Trixie ISO (or copy the ISO into WSL):
+
+```bash
+cd /mnt/c/Users/you/Downloads
+cp /path/to/etc/debian-unattended/preseed.cfg .
+cp /path/to/etc/debian-unattended/repack_iso.sh .
+```
+
+3. Run the repack script:
+
+```bash
+./repack_iso.sh debian-testing-amd64-DVD-1.iso preseed.cfg
+```
+
+4. The script produces `debian-trixie-preseeded.iso` in the same directory. Write it to an SD card or USB drive using [Rufus](https://rufus.ie/) (select **DD image** mode, not ISO mode) or [balenaEtcher](https://etcher.balena.io/).
+
+5. Boot the target device from the media. The installer runs unattended and reboots into a minimal Debian system with SSH enabled. Then proceed with `initial_setup.sh` above.
