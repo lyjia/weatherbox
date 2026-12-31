@@ -102,7 +102,7 @@ Example `settings.json`:
 
 ### Kiosk Configuration (setup.json)
 
-Kiosk and deployment settings are stored separately in `setup.json` in the project root of the clone that the setup script runs from. `script/initial_setup.rb` creates this file and fills in missing values. Keys are flat (no nesting).
+Kiosk and deployment settings are stored separately in `setup.json` in the project root of the clone that the setup script runs from. `script/initial_setup.rb` creates this file and fills in missing values. Keys are flat (no nesting). The file holds the VNC password, so the script gives it mode `0600`.
 
 The install path (the clone's location) and the service user (the clone's owner, which also runs the display session) are fixed, not configured.
 
@@ -112,10 +112,14 @@ The install path (the clone's location) and the service user (the clone's owner,
 | `rotation` | String | `"normal"` | Display rotation: `"normal"`, `"left"`, `"right"`, or `"inverted"`. |
 | `url` | String | `"http://localhost"` | URL that Firefox opens in kiosk mode. A kiosk browser on the same machine uses plain HTTP, which the server serves to loopback clients without redirecting to HTTPS, so the kiosk never needs the CA. The default includes the port when `http_port` is not 80. |
 | `reboot_time` | String | `"03:00"` | Time for unattended-upgrade conditional reboot (24h format). |
-| `tls_cert_file` | String | `"/etc/weatherbox/tls/server.crt"` | PEM certificate that Puma serves. Server modes only. |
-| `tls_key_file` | String | `"/etc/weatherbox/tls/server.key"` | PEM private key for the certificate. Server modes only. |
+| `tls_cert_file` | String | `"/etc/weatherbox/tls/server.crt"` | PEM certificate that Puma serves, and that wayvnc uses for TLS. Required in every mode. |
+| `tls_key_file` | String | `"/etc/weatherbox/tls/server.key"` | PEM private key for the certificate. Required in every mode. |
 | `tls_port` | Integer | `443` | HTTPS listener port. |
 | `http_port` | Integer | `80` | Plain HTTP listener port. Requests are redirected to HTTPS, except those from the machine itself (loopback). |
+| `vnc_address` | String | `"0.0.0.0"` | Address that wayvnc listens on. Use `"127.0.0.1"` to allow local connections only. |
+| `vnc_port` | Integer | `5900` | Port that wayvnc listens on. |
+| `vnc_username` | String | The clone owner | VNC username. |
+| `vnc_password` | String | Prompted | VNC password. If left blank, or when the script runs non-interactively, the script generates a random password and stores it here. |
 
 Example `setup.json`:
 
@@ -128,7 +132,11 @@ Example `setup.json`:
   "tls_cert_file": "/etc/weatherbox/tls/server.crt",
   "tls_key_file": "/etc/weatherbox/tls/server.key",
   "tls_port": 443,
-  "http_port": 80
+  "http_port": 80,
+  "vnc_address": "0.0.0.0",
+  "vnc_port": 5900,
+  "vnc_username": "pi",
+  "vnc_password": "change-me"
 }
 ```
 
@@ -191,7 +199,7 @@ The application serves both the backend API and the frontend from a single Puma 
 - Starts Puma with TLS: HTTPS on port 443, and plain HTTP on port 80, which redirects to HTTPS. Requests from the machine itself (loopback) are served over plain HTTP instead.
 - Opens both ports in `ufw` if it is active.
 
-**TLS certificate:** Provide your own certificate and private key; the script never generates them. By default, the script expects them at `/etc/weatherbox/tls/server.crt` and `/etc/weatherbox/tls/server.key`. It creates `/etc/weatherbox/tls/` if needed, prompts for both paths, and stops before installing anything if either file is missing. It then gives the files to the service user, with mode `0600` for the key and `0644` for the certificate. To change the paths or ports, edit the `tls_*` and `http_port` keys in `setup.json` (see [Kiosk Configuration](#kiosk-configuration-setupjson)).
+**TLS certificate:** Provide your own certificate and private key; the script never generates them. Every mode needs them: Puma serves them in the server and full modes, and wayvnc uses them in the kiosk and full modes. By default, the script expects them at `/etc/weatherbox/tls/server.crt` and `/etc/weatherbox/tls/server.key`. It creates `/etc/weatherbox/tls/` if needed, prompts for both paths, and stops before installing anything if either file is missing. It then gives the files to the service user, with mode `0600` for the key and `0644` for the certificate. To change the paths or ports, edit the `tls_*` and `http_port` keys in `setup.json` (see [Kiosk Configuration](#kiosk-configuration-setupjson)).
 
 Clients must trust the certificate authority (CA) that signed the certificate. Add your CA to each client's trust store. Firefox keeps its own certificate store, separate from the operating system's, so import the CA into Firefox as well. A kiosk on the same machine as the server uses plain HTTP and does not need the CA. HSTS is per host, so if a browser on the device ever visits `https://localhost`, it will force HTTPS for `http://localhost` afterwards until its HSTS state is cleared.
 
@@ -213,7 +221,7 @@ The image sets no TLS variables, so Puma serves plain HTTP on port 3000.
 
 ### Kiosk Deployment
 
-An automated setup script converts a fresh Debian 13 or Raspberry Pi OS Lite install (with SSH configured) into a dedicated WeatherBox kiosk. No desktop environment is required beforehand.
+An automated setup script converts a fresh Debian 13 or Raspberry Pi OS Lite install (with SSH configured) into a dedicated WeatherBox kiosk. No desktop environment is required beforehand. The target is a device with an HDMI display and an optional USB touchscreen.
 
 **Prerequisites:**
 
@@ -221,7 +229,7 @@ An automated setup script converts a fresh Debian 13 or Raspberry Pi OS Lite ins
 - Internet connectivity
 - Root access through `sudo`
 - A login account (not root) whose SSH key can pull the repository, such as a GitHub deploy key
-- For the server and full modes, a TLS certificate and key (see [systemd (setup script)](#systemd-setup-script))
+- A TLS certificate and key, in every mode (see [systemd (setup script)](#systemd-setup-script)). Kiosk-only mode needs them for wayvnc.
 
 **Setup:**
 
@@ -243,9 +251,42 @@ sudo script/initial_setup.sh --kiosk-only
 
 The bootstrap shim installs Ruby and git if needed, pulls the latest code (unless `--pull=no`), then runs `initial_setup.rb`. The three modes allow flexible deployment: run everything on a single machine (default), or split the server and display across separate devices using `--server-only` and `--kiosk-only`.
 
-The script is idempotent and safe to re-run.
+The script is idempotent and safe to re-run. A kiosk-only device that opens a remote server's HTTPS URL needs your CA in its Firefox, as described above.
 
-The display session runs as the clone owner. A kiosk-only device that opens a remote server's HTTPS URL needs your CA in its Firefox, as described above.
+**Display session:**
+
+- The display runs the [labwc](https://labwc.github.io/) Wayland compositor, started by systemd on `tty7` as the clone owner. No display manager is used; the script disables any that are installed.
+- The script adds the clone owner to the `video`, `render`, and `input` groups, for access to the GPU, the touchscreen, and the keyboard.
+- There are two sessions, each a systemd unit with its own labwc configuration under `/etc/weatherbox/labwc/<mode>/`, rendered from the templates in `etc/labwc/`:
+    - **Kiosk** (`weatherbox-kiosk`): Firefox ESR in kiosk mode, restarted whenever it exits. Enabled at boot.
+    - **Desktop** (`weatherbox-desktop`): a maintenance session with a panel (Waybar) and a right-click menu with a terminal (foot), a browser, and **Exit session**.
+- The sessions conflict with each other, so only one runs at a time. Switch between them with `script/kiosk-switch.sh kiosk|desktop|status`.
+- The display stays on. Nothing in the session blanks the screen or turns it off when idle.
+- To change the output, rotation, or URL, edit `setup.json` and re-run the script, which re-renders the labwc configuration.
+
+**Touchscreen orientation:** After first boot with a rotated display, tap each corner of the screen and check that the touch lands under your finger. The script rotates touch input with a libinput calibration matrix in `rc.xml`. If touches land on the opposite side of the screen after a `left` or `right` rotation, swap the `left` and `right` matrices in `TOUCH_CALIBRATION` in `script/initial_setup.rb`, then re-run the script.
+
+**Remote viewing (VNC):** Each session runs [wayvnc](https://github.com/any1/wayvnc), which shares the live display on `vnc_address`:`vnc_port` (by default, all addresses on port 5900). The script writes its configuration to `~/.config/wayvnc/config` for the clone owner, with mode `0600`, and opens `vnc_port` in `ufw` if it is active. Clients sign in with `vnc_username` and `vnc_password`.
+
+- **TigerVNC and Remmina** connect with TLS (VeNCrypt), using the TLS certificate and key above. Make the client trust your CA.
+- **RealVNC Viewer and other legacy clients** use plain VNC password authentication, which wayvnc allows only through its `allow_broken_crypto` option. That option needs wayvnc 0.10.0 or later. Debian 13 ships wayvnc 0.9.1, so on that version the script leaves the option out and legacy clients cannot connect. After upgrading wayvnc, re-run the script to enable it. Legacy VNC authentication uses only the first 8 characters of the password and does not encrypt the session, so use it only on a trusted network.
+
+**Remote desktop (RDP):** RDP access is possible through xrdp's VNC backend, which connects to wayvnc as a legacy VNC client. This approach is documented but untested, and it needs wayvnc 0.10.0 or later (see above).
+
+1. Install xrdp: `sudo apt install xrdp`.
+2. Add a VNC section to `/etc/xrdp/xrdp.ini`, with your `vnc_port`:
+
+```ini
+[WeatherBox]
+name=WeatherBox
+lib=libvnc.so
+ip=127.0.0.1
+port=5900
+username=na
+password=ask
+```
+
+3. Restart xrdp (`sudo systemctl restart xrdp`), connect with an RDP client, choose **WeatherBox**, and enter the VNC password.
 
 **Managing the kiosk:**
 
@@ -259,9 +300,10 @@ sudo script/kiosk-switch.sh kiosk
 sudo script/kiosk-switch.sh desktop
 sudo script/kiosk-switch.sh status
 
-# View application logs (stored in volatile journal)
+# View logs (stored in volatile journal)
 journalctl -u weatherbox -f
 journalctl -u weatherbox-kiosk -f
+journalctl -u weatherbox-desktop -f
 ```
 
 ### Building an Unattended-Install Debian 13 Image
