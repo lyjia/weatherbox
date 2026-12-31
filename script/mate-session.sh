@@ -4,7 +4,8 @@
 
 set -euo pipefail
 
-SETTINGS_FILE="/opt/weatherbox/setup.json"
+# setup.json lives in the project root, one level above this script.
+SETTINGS_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/setup.json"
 
 OUTPUT=$(jq -r '.display_output // "auto"' "$SETTINGS_FILE")
 ROTATION=$(jq -r '.rotation // "normal"' "$SETTINGS_FILE")

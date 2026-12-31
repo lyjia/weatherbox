@@ -359,12 +359,13 @@ def phase_preflight
       )
     end
 
-    # In kiosk-only mode, prompt for the server URL since it may not be localhost
+    # Default to the local server's HTTPS listener. In kiosk-only mode, prompt
+    # for the server URL since it may not be localhost.
+    local_url = https_url(LOCALHOST, port_setting(settings, "tls_port", Weatherbox::TlsEnv::DEFAULT_TLS_PORT))
     if MODE == :kiosk
-      default_url = settings["url"] || "http://localhost:3000"
-      settings["url"] = prompt("WeatherBox server URL", default: default_url)
+      settings["url"] = prompt("WeatherBox server URL", default: settings["url"] || local_url)
     else
-      settings["url"] ||= "http://localhost:3000"
+      settings["url"] ||= local_url
     end
 
     # Apply defaults for any missing keys
@@ -484,6 +485,14 @@ def phase_application(settings)
       groups: %w[video input],
       phase: phase
     )
+
+    # The session scripts read setup.json from the clone. Debian 13 home
+    # directories default to mode 0700, which blocks the kiosk user.
+    unless readable_by?(KIOSK_USER, SETTINGS_FILE)
+      log(phase, "WARNING: #{KIOSK_USER} cannot read #{SETTINGS_FILE}, so the kiosk session will fail. " \
+                 "Allow it to traverse the clone's parent directories, for example: " \
+                 "sudo chmod o+x #{File.dirname(PROJECT_DIR)}")
+    end
   end
 
   return unless setup_server?
@@ -786,14 +795,14 @@ def phase_verify(settings)
 
   if setup_kiosk?
     puts "  Kiosk user:        #{KIOSK_USER}"
-    puts "  Kiosk URL:         #{load_settings['url'] || 'http://localhost:3000'}"
+    puts "  Kiosk URL:         #{settings['url']}"
   end
 
   services = []
   services << "weatherbox" if setup_server?
   services << "weatherbox-kiosk" if setup_kiosk?
   puts "  Services enabled:  #{services.join(', ')}"
-  puts "  Reboot schedule:   #{load_settings['reboot_time'] || '03:00'}"
+  puts "  Reboot schedule:   #{settings['reboot_time'] || '03:00'}"
   puts
 
   if setup_server?

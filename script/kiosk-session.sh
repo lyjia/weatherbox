@@ -5,11 +5,12 @@
 
 set -euo pipefail
 
-SETTINGS_FILE="/opt/weatherbox/setup.json"
+# setup.json lives in the project root, one level above this script.
+SETTINGS_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/setup.json"
 
 OUTPUT=$(jq -r '.display_output // "auto"' "$SETTINGS_FILE")
 ROTATION=$(jq -r '.rotation // "normal"' "$SETTINGS_FILE")
-URL=$(jq -r '.url // "http://localhost:3000"' "$SETTINGS_FILE")
+URL=$(jq -r '.url // "https://localhost"' "$SETTINGS_FILE")
 
 # Apply display rotation
 if [ "$OUTPUT" != "auto" ]; then
@@ -24,9 +25,10 @@ xset s noblank
 # Hide cursor after 3 seconds of inactivity
 unclutter -idle 3 -root &
 
-# Wait for WeatherBox to become available (up to 60 seconds)
-for i in $(seq 1 60); do
-    curl -sf http://localhost:3000/up > /dev/null && break
+# Wait for WeatherBox to become available (up to 60 seconds). -k skips
+# certificate verification, since the server may use a private CA.
+for _ in $(seq 1 60); do
+    curl -sfk "${URL%/}/up" > /dev/null && break
     sleep 1
 done
 
