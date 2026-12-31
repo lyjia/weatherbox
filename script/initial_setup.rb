@@ -66,6 +66,7 @@ SESSION_SCRIPTS    = %w[kiosk-session.sh mate-session.sh kiosk-switch.sh].freeze
 PERMISSION_BITS    = 0o7777
 SCRIPT_MODE        = 0o755
 ENV_FILE_MODE      = 0o600
+SETTINGS_FILE_MODE = 0o644
 
 # TLS certificate and key are supplied by the user; the installer never creates
 # them. Ports default to the values Puma uses (lib/weatherbox/tls_env.rb).
@@ -421,9 +422,11 @@ rescue JSON::ParserError => e
   {}
 end
 
+# Written as root into the owner's clone, so hand the file back to the owner.
 def save_settings(settings)
   FileUtils.mkdir_p(File.dirname(SETTINGS_FILE))
   File.write(SETTINGS_FILE, JSON.pretty_generate(settings))
+  ensure_permissions(SETTINGS_FILE, mode: SETTINGS_FILE_MODE, owner: SERVICE_USER, phase: "SETTINGS")
 end
 
 def detect_display_outputs
