@@ -21,7 +21,7 @@ A wall-mounted kiosk display application that shows weather, maps, and calendar 
 
 ```bash
 bundle install
-bundle exec puma
+bin/rails server
 ```
 
 Open `http://localhost:3000` in a browser. On first run, a `settings.json` file is created in the project root with default values.
