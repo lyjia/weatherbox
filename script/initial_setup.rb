@@ -3,11 +3,15 @@
 
 # WeatherBox Initial Setup Script
 #
-# Converts a fresh Debian 13 install (with SSH configured) into a fully
-# operational WeatherBox kiosk. Idempotent: safe to re-run at any time.
+# Converts a fresh Debian 13 or Raspberry Pi OS Lite (Trixie) install (with
+# SSH configured) into a fully operational WeatherBox kiosk. Runs in place from
+# the git clone it lives in, and the server runs as the owner of that clone.
+# Idempotent: safe to re-run at any time, which is also how updates are applied.
 #
-# Usage: sudo ruby script/initial_setup.rb [--server-only | --kiosk-only]
-#    or: sudo script/initial_setup.sh [--server-only | --kiosk-only]
+# Usage: sudo script/initial_setup.sh [--pull=yes|no] [--server-only | --kiosk-only]
+#    or: sudo ruby script/initial_setup.rb [--server-only | --kiosk-only]
+#
+# The shell shim pulls the latest code before running this script.
 #
 # Modes:
 #   (default)       Full setup: Rails app + X11 + Firefox kiosk display
@@ -18,6 +22,7 @@ require "json"
 require "fileutils"
 require "open3"
 require "digest"
+require "etc"
 
 MODE = if ARGV.include?("--server-only")
          :server
@@ -37,24 +42,40 @@ end
 
 # -- Constants ----------------------------------------------------------------
 
-INSTALL_PATH       = "/opt/weatherbox"
-SETTINGS_FILE      = File.join(INSTALL_PATH, "setup.json")
-ENV_FILE           = File.join(INSTALL_PATH, ".env")
 SCRIPT_DIR         = File.expand_path(File.dirname(__FILE__))
 PROJECT_DIR        = File.expand_path("..", SCRIPT_DIR)
+SETTINGS_FILE      = File.join(PROJECT_DIR, "setup.json")
+ENV_FILE           = File.join(PROJECT_DIR, ".env")
+GEMFILE_LOCK       = File.join(PROJECT_DIR, "Gemfile.lock")
 ROTATION_VALUES    = %w[normal left right inverted].freeze
 MIN_RUBY_VERSION   = "3.3"
 
-APP_USER           = "weatherbox"
+# The server runs as the owner of the clone: the login account whose SSH key
+# is the GitHub deploy key used to pull updates.
+PROJECT_OWNER_UID  = File.stat(PROJECT_DIR).uid
+SERVICE_USER       = Etc.getpwuid(PROJECT_OWNER_UID).name
 KIOSK_USER         = "weatherbox-kiosk"
 
+# Keys that earlier versions stored in setup.json; they are now derived.
+OBSOLETE_SETTINGS  = %w[install_path app_user].freeze
+
+# Session scripts run in place from SCRIPT_DIR.
+SESSION_SCRIPTS    = %w[kiosk-session.sh mate-session.sh kiosk-switch.sh].freeze
+
+PERMISSION_BITS    = 0o7777
+SCRIPT_MODE        = 0o755
+ENV_FILE_MODE      = 0o600
+
 BASE_PACKAGES      = %w[
-  jq curl ruby
+  jq curl ruby git
   unattended-upgrades apt-listchanges
 ].freeze
 
+# libssl-dev and pkg-config let Puma's native extension build with OpenSSL;
+# without them, ssl_bind fails at runtime.
 SERVER_PACKAGES    = %w[
   build-essential libsqlite3-dev libffi-dev libyaml-dev
+  libssl-dev pkg-config
   ruby-dev
 ].freeze
 
@@ -163,6 +184,47 @@ def ensure_file(path, content, owner: nil, mode: nil, phase: "FILE")
   true
 end
 
+# Set a file's mode, and optionally its owner (with that user's primary group),
+# only when they differ from the current values.
+def ensure_permissions(path, mode:, owner: nil, phase: "FILE")
+  stat = File.stat(path)
+  user = owner && Etc.getpwnam(owner)
+  owner_matches = user.nil? || (stat.uid == user.uid && stat.gid == user.gid)
+  if owner_matches && (stat.mode & PERMISSION_BITS) == mode
+    skip(phase, "#{path} permissions (unchanged)")
+    return
+  end
+
+  File.chown(user.uid, user.gid, path) if user
+  File.chmod(mode, path)
+  ok(phase, format("%s (mode %04o%s)", path, mode, owner ? ", owner #{owner}" : ""))
+end
+
+# Bundler version recorded in the BUNDLED WITH section of Gemfile.lock.
+def locked_bundler_version
+  File.read(GEMFILE_LOCK)[/^BUNDLED WITH\n\s+(\S+)/, 1] ||
+    bail("Cannot find the BUNDLED WITH version in #{GEMFILE_LOCK}.")
+end
+
+# Absolute path of the bundle executable. Resolve only after bundler is installed.
+def bundle_bin
+  @bundle_bin ||= run("sh -c 'command -v bundle'", phase: "BUNDLER")
+end
+
+# Run a shell command as the service user from the project directory.
+def run_in_project(cmd, phase:)
+  run_as(SERVICE_USER, "cd #{PROJECT_DIR} && #{cmd}", phase: phase)
+end
+
+# Run a production rake task. .env is loaded because booting Rails in
+# production requires SECRET_KEY_BASE (db:prepare fails without it).
+def run_rake(task, phase:)
+  run_in_project(
+    "set -a && . #{ENV_FILE} && set +a && RAILS_ENV=production #{bundle_bin} exec rake #{task}",
+    phase: phase
+  )
+end
+
 def ensure_package(*names, phase: "PKG")
   missing = names.flatten.reject { |n| package_installed?(n) }
   if missing.empty?
@@ -212,6 +274,12 @@ def phase_preflight
 
   bail("This script must be run as root.") unless Process.uid.zero?
 
+  if PROJECT_OWNER_UID.zero?
+    bail("#{PROJECT_DIR} is owned by root. Clone the repository as the login account " \
+         "that holds the GitHub deploy key (without sudo), or chown it to that account, then re-run.")
+  end
+  ok(phase, "Project #{PROJECT_DIR} owned by #{SERVICE_USER}")
+
   # Check Debian
   unless File.exist?("/etc/os-release")
     bail("Cannot determine OS: /etc/os-release not found.")
@@ -238,8 +306,9 @@ def phase_preflight
   end
   ok(phase, "Internet connectivity confirmed")
 
-  # Load or create settings
+  # Load or create settings, dropping keys that are now derived
   settings = load_settings
+  OBSOLETE_SETTINGS.each { |key| settings.delete(key) }
 
   if setup_kiosk?
     # Detect display output
@@ -274,9 +343,7 @@ def phase_preflight
     end
 
     # Apply defaults for any missing keys
-    settings["install_path"] ||= INSTALL_PATH
     settings["kiosk_user"]   ||= KIOSK_USER
-    settings["app_user"]     ||= APP_USER
     settings["reboot_time"]  ||= "03:00"
 
     save_settings(settings)
@@ -333,14 +400,16 @@ def phase_packages
   end
   ok(phase, "Ruby #{ruby_version} meets minimum requirement (#{MIN_RUBY_VERSION})")
 
-  # Install bundler if needed (required for server setup)
+  # Install the bundler version that Gemfile.lock was generated with (server only)
   if setup_server?
-    unless system("gem list -i bundler > /dev/null 2>&1")
-      run("gem install bundler", phase: phase)
-      ok(phase, "Installed bundler")
+    version = locked_bundler_version
+    if system("gem list -i bundler -v #{version} > /dev/null 2>&1")
+      skip(phase, "Bundler #{version} already installed")
     else
-      skip(phase, "Bundler already installed")
+      run("gem install bundler -v #{version} --no-document", phase: phase)
+      ok(phase, "Installed bundler #{version}")
     end
+    ok(phase, "Using #{bundle_bin}")
   end
 end
 
@@ -348,15 +417,6 @@ end
 
 def phase_application(settings)
   phase = "APP"
-
-  if setup_server?
-    # Create application user
-    ensure_user(APP_USER,
-      home: INSTALL_PATH,
-      shell: "/bin/bash",
-      phase: phase
-    )
-  end
 
   if setup_kiosk?
     # Create kiosk display user
@@ -368,51 +428,34 @@ def phase_application(settings)
     )
   end
 
-  if setup_server?
-    # Copy application files if not already at install path
-    if PROJECT_DIR != INSTALL_PATH
-      if Dir.exist?(INSTALL_PATH) && File.exist?(File.join(INSTALL_PATH, "Gemfile"))
-        skip(phase, "Application already present at #{INSTALL_PATH}")
-      else
-        log(phase, "Copying application to #{INSTALL_PATH}...")
-        FileUtils.mkdir_p(INSTALL_PATH)
-        run("rsync -a --exclude='.git' --exclude='tmp' --exclude='log' #{PROJECT_DIR}/ #{INSTALL_PATH}/", phase: phase)
-        ok(phase, "Application copied to #{INSTALL_PATH}")
-      end
-      run("chown -R #{APP_USER}:#{APP_USER} #{INSTALL_PATH}", phase: phase)
-    end
+  return unless setup_server?
 
-    # Bundle install
-    log(phase, "Running bundle install...")
-    run_as(APP_USER, "cd #{INSTALL_PATH} && bundle install --deployment", phase: phase)
-    ok(phase, "Bundle install complete")
+  # Bundle install into vendor/bundle. Deployment mode is recorded in .bundle/config.
+  log(phase, "Running bundle install...")
+  run_in_project("#{bundle_bin} config set --local deployment true && #{bundle_bin} install", phase: phase)
+  ok(phase, "Bundle install complete")
 
-    # Generate SECRET_KEY_BASE if not present
-    if File.exist?(ENV_FILE) && File.read(ENV_FILE).include?("SECRET_KEY_BASE=")
-      skip(phase, "SECRET_KEY_BASE already set in #{ENV_FILE}")
-    else
-      secret = run("openssl rand -hex 64", phase: phase)
-      env_content = File.exist?(ENV_FILE) ? File.read(ENV_FILE) : ""
-      env_content += "SECRET_KEY_BASE=#{secret}\n"
-      File.write(ENV_FILE, env_content)
-      FileUtils.chown(APP_USER, APP_USER, ENV_FILE)
-      FileUtils.chmod(0o600, ENV_FILE)
-      ok(phase, "Generated SECRET_KEY_BASE")
-    end
-
-    # Database setup
-    log(phase, "Preparing database...")
-    run_as(APP_USER, "cd #{INSTALL_PATH} && RAILS_ENV=production bin/rails db:prepare", phase: phase)
-    ok(phase, "Database prepared")
-
-    # Asset precompilation
-    log(phase, "Precompiling assets...")
-    run_as(APP_USER, "cd #{INSTALL_PATH} && RAILS_ENV=production bin/rails assets:precompile", phase: phase)
-    ok(phase, "Assets precompiled")
+  # Generate SECRET_KEY_BASE if not present
+  if File.exist?(ENV_FILE) && File.read(ENV_FILE).include?("SECRET_KEY_BASE=")
+    skip(phase, "SECRET_KEY_BASE already set in #{ENV_FILE}")
   else
-    # Kiosk-only: ensure install directory exists for scripts and settings
-    FileUtils.mkdir_p(File.join(INSTALL_PATH, "script"))
+    secret = run("openssl rand -hex 64", phase: phase)
+    env_content = File.exist?(ENV_FILE) ? File.read(ENV_FILE) : ""
+    env_content += "SECRET_KEY_BASE=#{secret}\n"
+    File.write(ENV_FILE, env_content, perm: ENV_FILE_MODE)
+    ok(phase, "Generated SECRET_KEY_BASE")
   end
+  ensure_permissions(ENV_FILE, mode: ENV_FILE_MODE, owner: SERVICE_USER, phase: phase)
+
+  # Database setup
+  log(phase, "Preparing database...")
+  run_rake("db:prepare", phase: phase)
+  ok(phase, "Database prepared")
+
+  # Asset precompilation
+  log(phase, "Precompiling assets...")
+  run_rake("assets:precompile", phase: phase)
+  ok(phase, "Assets precompiled")
 end
 
 # -- Phase 4: Logging Minimization -------------------------------------------
@@ -467,18 +510,9 @@ def phase_display
   CONF
   ensure_file("/etc/X11/Xwrapper.config", xwrapper_conf, phase: phase)
 
-  # Install session scripts to install path
-  %w[kiosk-session.sh mate-session.sh kiosk-switch.sh].each do |script|
-    src = File.join(PROJECT_DIR, "script", script)
-    dst = File.join(INSTALL_PATH, "script", script)
-    if File.exist?(src)
-      FileUtils.mkdir_p(File.dirname(dst))
-      FileUtils.cp(src, dst)
-      FileUtils.chmod(0o755, dst)
-      ok(phase, "Installed #{dst}")
-    else
-      log(phase, "WARNING: Source script #{src} not found, skipping")
-    end
+  # Session scripts run in place from the clone; make sure they are executable
+  SESSION_SCRIPTS.each do |script|
+    ensure_permissions(File.join(SCRIPT_DIR, script), mode: SCRIPT_MODE, phase: phase)
   end
 
   # Firefox ESR policy: suppress first-run wizard, update checks, session restore
@@ -515,12 +549,12 @@ def phase_services
 
       [Service]
       Type=simple
-      User=#{APP_USER}
-      WorkingDirectory=#{INSTALL_PATH}
+      User=#{SERVICE_USER}
+      WorkingDirectory=#{PROJECT_DIR}
       EnvironmentFile=#{ENV_FILE}
       Environment=RAILS_ENV=production
       Environment=RAILS_LOG_LEVEL=warn
-      ExecStart=/usr/bin/bundle exec puma -C config/puma.rb
+      ExecStart=#{bundle_bin} exec puma -C config/puma.rb
       Restart=always
       RestartSec=5
 
@@ -553,7 +587,7 @@ def phase_services
       StandardInput=tty
       StandardOutput=journal
       StandardError=journal
-      ExecStart=/usr/bin/xinit #{INSTALL_PATH}/script/kiosk-session.sh -- :0 vt7 -keeptty -noreset
+      ExecStart=/usr/bin/xinit #{SCRIPT_DIR}/kiosk-session.sh -- :0 vt7 -keeptty -noreset
       Restart=always
       RestartSec=3
 
@@ -577,7 +611,7 @@ def phase_services
       StandardInput=tty
       StandardOutput=journal
       StandardError=journal
-      ExecStart=/usr/bin/xinit #{INSTALL_PATH}/script/mate-session.sh -- :0 vt7 -keeptty -noreset
+      ExecStart=/usr/bin/xinit #{SCRIPT_DIR}/mate-session.sh -- :0 vt7 -keeptty -noreset
       Restart=on-failure
       RestartSec=3
 
@@ -625,10 +659,8 @@ def phase_verify
   log(phase, "Starting verification...")
 
   if setup_server?
-    # Start the web application
-    unless service_active?("weatherbox.service")
-      run("systemctl start weatherbox.service", phase: phase)
-    end
+    # (Re)start the web application so that pulled code and new settings take effect
+    run("systemctl restart weatherbox.service", phase: phase)
 
     # Poll health check
     log(phase, "Waiting for WeatherBox to become healthy...")
@@ -655,10 +687,10 @@ def phase_verify
   puts "  WeatherBox #{mode_labels[MODE]} Setup Complete"
   puts "=" * 60
   puts
-  puts "  Install path:      #{INSTALL_PATH}"
+  puts "  Install path:      #{PROJECT_DIR}"
 
   if setup_server?
-    puts "  App user:          #{APP_USER}"
+    puts "  Service user:      #{SERVICE_USER}"
   end
 
   if setup_kiosk?
@@ -683,7 +715,7 @@ def phase_verify
   if setup_kiosk?
     puts "  Manage the kiosk:"
     puts "    sudo systemctl start|stop weatherbox-kiosk"
-    puts "    sudo #{INSTALL_PATH}/script/kiosk-switch.sh kiosk|mate|status"
+    puts "    sudo #{SCRIPT_DIR}/kiosk-switch.sh kiosk|mate|status"
     puts
   end
 
