@@ -59,8 +59,9 @@ PROJECT_OWNER_UID  = File.stat(PROJECT_DIR).uid
 SERVICE_USER       = Etc.getpwuid(PROJECT_OWNER_UID).name
 KIOSK_USER         = "weatherbox-kiosk"
 
-# Keys that earlier versions stored in setup.json; they are now derived.
-OBSOLETE_SETTINGS  = %w[install_path app_user].freeze
+# Keys that earlier versions stored in setup.json. install_path and app_user
+# are now derived; kiosk_user was never read (the KIOSK_USER constant is used).
+OBSOLETE_SETTINGS  = %w[install_path app_user kiosk_user].freeze
 
 # Session scripts run in place from SCRIPT_DIR.
 SESSION_SCRIPTS    = %w[kiosk-session.sh mate-session.sh kiosk-switch.sh].freeze
@@ -377,7 +378,6 @@ def phase_preflight
     end
 
     # Apply defaults for any missing keys
-    settings["kiosk_user"]   ||= KIOSK_USER
     settings["reboot_time"]  ||= "03:00"
   end
 

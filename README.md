@@ -104,14 +104,13 @@ Example `settings.json`:
 
 Kiosk and deployment settings are stored separately in `setup.json` in the project root of the clone that the setup script runs from. `script/initial_setup.rb` creates this file and fills in missing values. Keys are flat (no nesting).
 
-The install path (the clone's location) and the service user (the clone's owner) are derived, not configured.
+The install path (the clone's location), the service user (the clone's owner), and the kiosk display user (`weatherbox-kiosk`) are fixed, not configured.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `display_output` | String | `"auto"` | xrandr output name (e.g., `"HDMI-1"`). `"auto"` detects the first connected output. |
 | `rotation` | String | `"normal"` | Display rotation: `"normal"`, `"left"`, `"right"`, or `"inverted"`. |
 | `url` | String | `"http://localhost"` | URL that Firefox opens in kiosk mode. A kiosk browser on the same machine uses plain HTTP, which the server serves to loopback clients without redirecting to HTTPS, so the kiosk never needs the CA. The default includes the port when `http_port` is not 80. |
-| `kiosk_user` | String | `"weatherbox-kiosk"` | System user that runs the X display session. |
 | `reboot_time` | String | `"03:00"` | Time for unattended-upgrade conditional reboot (24h format). |
 | `tls_cert_file` | String | `"/etc/weatherbox/tls/server.crt"` | PEM certificate that Puma serves. Server modes only. |
 | `tls_key_file` | String | `"/etc/weatherbox/tls/server.key"` | PEM private key for the certificate. Server modes only. |
@@ -125,7 +124,6 @@ Example `setup.json`:
   "display_output": "HDMI-1",
   "rotation": "left",
   "url": "http://localhost",
-  "kiosk_user": "weatherbox-kiosk",
   "reboot_time": "03:00",
   "tls_cert_file": "/etc/weatherbox/tls/server.crt",
   "tls_key_file": "/etc/weatherbox/tls/server.key",
