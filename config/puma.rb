@@ -27,8 +27,23 @@
 threads_count = ENV.fetch("RAILS_MAX_THREADS", 3)
 threads threads_count, threads_count
 
-# Specifies the `port` that Puma will listen on to receive requests; default is 3000.
-port ENV.fetch("PORT", 3000)
+require_relative "../lib/weatherbox/tls_env"
+
+# When a TLS certificate and key are configured, Puma terminates TLS itself and
+# runs two listeners: HTTPS on the TLS port, and plain HTTP on the HTTP port.
+# The plain listener exists only so that `config.force_ssl` in production can
+# redirect HTTP requests to HTTPS. Without TLS configured, Puma listens on a
+# single plain HTTP port as usual (development).
+if Weatherbox::TlsEnv.enabled?
+  ssl_bind Weatherbox::TlsEnv::BIND_HOST, Weatherbox::TlsEnv.tls_port,
+    key: Weatherbox::TlsEnv.key_path,
+    cert: Weatherbox::TlsEnv.cert_path,
+    verify_mode: "none"
+  bind "tcp://#{Weatherbox::TlsEnv::BIND_HOST}:#{Weatherbox::TlsEnv.http_port}"
+else
+  # Specifies the `port` that Puma will listen on to receive requests; default is 3000.
+  port ENV.fetch("PORT", 3000)
+end
 
 # Allow puma to be restarted by `bin/rails restart` command.
 plugin :tmp_restart
