@@ -21,7 +21,7 @@ A wall-mounted kiosk display application that shows weather, maps, and calendar 
 
 ```bash
 bundle install
-bin/rails server
+bundle exec puma
 ```
 
 Open `http://localhost:3000` in a browser. On first run, a `settings.json` file is created in the project root with default values.
@@ -102,17 +102,21 @@ Example `settings.json`:
 
 ### Kiosk Configuration (setup.json)
 
-Kiosk and deployment settings are stored separately in `setup.json` at the install path (typically `/opt/weatherbox/setup.json`). This file is created by `script/initial_setup.rb` during kiosk provisioning. Keys are flat (no nesting).
+Kiosk and deployment settings are stored separately in `setup.json` in the project root of the clone that the setup script runs from. `script/initial_setup.rb` creates this file and fills in missing values. Keys are flat (no nesting).
+
+The install path (the clone's location) and the service user (the clone's owner) are derived, not configured.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `display_output` | String | `"auto"` | xrandr output name (e.g., `"HDMI-1"`). `"auto"` detects the first connected output. |
 | `rotation` | String | `"normal"` | Display rotation: `"normal"`, `"left"`, `"right"`, or `"inverted"`. |
-| `url` | String | `"http://localhost:3000"` | URL that Firefox opens in kiosk mode. |
-| `install_path` | String | `"/opt/weatherbox"` | Application install directory on the kiosk device. |
+| `url` | String | `"https://localhost"` | URL that Firefox opens in kiosk mode. The default includes the port when `tls_port` is not 443. |
 | `kiosk_user` | String | `"weatherbox-kiosk"` | System user that runs the X display session. |
-| `app_user` | String | `"weatherbox"` | System user that runs the Rails application. |
 | `reboot_time` | String | `"03:00"` | Time for unattended-upgrade conditional reboot (24h format). |
+| `tls_cert_file` | String | `"/etc/weatherbox/tls/server.crt"` | PEM certificate that Puma serves. Server modes only. |
+| `tls_key_file` | String | `"/etc/weatherbox/tls/server.key"` | PEM private key for the certificate. Server modes only. |
+| `tls_port` | Integer | `443` | HTTPS listener port. |
+| `http_port` | Integer | `80` | Plain HTTP listener port. Requests are redirected to HTTPS. |
 
 Example `setup.json`:
 
@@ -120,11 +124,13 @@ Example `setup.json`:
 {
   "display_output": "HDMI-1",
   "rotation": "left",
-  "url": "http://localhost:3000",
-  "install_path": "/opt/weatherbox",
+  "url": "https://localhost",
   "kiosk_user": "weatherbox-kiosk",
-  "app_user": "weatherbox",
-  "reboot_time": "03:00"
+  "reboot_time": "03:00",
+  "tls_cert_file": "/etc/weatherbox/tls/server.crt",
+  "tls_key_file": "/etc/weatherbox/tls/server.key",
+  "tls_port": 443,
+  "http_port": 80
 }
 ```
 
@@ -174,25 +180,24 @@ bin/rails test
 
 ## Deployment
 
-The application can be deployed via systemd or Docker on a Debian Linux server. It serves both the backend API and the frontend from a single Rails process.
+The application serves both the backend API and the frontend from a single Puma process. Deploy it with the setup script, which installs a systemd service, or with Docker.
 
-### systemd
+### systemd (setup script)
 
-```ini
-[Unit]
-Description=WeatherBox
-After=network.target
+`script/initial_setup.sh` installs the `weatherbox` systemd service. See [Kiosk Deployment](#kiosk-deployment) for prerequisites and modes. The script does the following:
 
-[Service]
-Type=simple
-User=weatherbox
-WorkingDirectory=/opt/weatherbox
-ExecStart=/usr/local/bin/bundle exec puma -C config/puma.rb
-Restart=always
+- Runs in place from the git clone that contains it. Nothing is copied elsewhere.
+- Pulls the latest code first, as the clone's owner, so that git uses that account's SSH key (for example, a GitHub deploy key). Pass `--pull=no` to skip the pull. If the pull fails, setup continues with the code already present.
+- Runs the service as the clone's owner, with the `CAP_NET_BIND_SERVICE` capability so that it can bind ports 80 and 443. The clone must belong to a login account, not root.
+- Installs gems into `vendor/bundle` (Bundler deployment mode), prepares the database, and precompiles assets.
+- Starts Puma with TLS: HTTPS on port 443, and plain HTTP on port 80, which redirects to HTTPS.
+- Opens both ports in `ufw` if it is active.
 
-[Install]
-WantedBy=multi-user.target
-```
+**TLS certificate:** Provide your own certificate and private key; the script never generates them. By default, the script expects them at `/etc/weatherbox/tls/server.crt` and `/etc/weatherbox/tls/server.key`. It creates `/etc/weatherbox/tls/` if needed, prompts for both paths, and stops before installing anything if either file is missing. It then gives the files to the service user, with mode `0600` for the key and `0644` for the certificate. To change the paths or ports, edit the `tls_*` and `http_port` keys in `setup.json` (see [Kiosk Configuration](#kiosk-configuration-setupjson)).
+
+Clients must trust the certificate authority (CA) that signed the certificate. Add your CA to each client's trust store. Firefox keeps its own certificate store, separate from the operating system's, so import the CA into Firefox as well.
+
+**Updating:** Re-run the script with the same mode, for example `sudo script/initial_setup.sh --server-only`. It pulls the latest code, updates gems, runs database migrations, precompiles assets, and restarts the service.
 
 ### Docker
 
@@ -206,21 +211,26 @@ EXPOSE 3000
 CMD ["bundle", "exec", "puma", "-C", "config/puma.rb"]
 ```
 
-### Kiosk Deployment (Debian 13)
+The image sets no TLS variables, so Puma serves plain HTTP on port 3000.
 
-An automated setup script converts a fresh Debian 13 install (with SSH configured) into a dedicated WeatherBox kiosk. No desktop environment is required beforehand.
+### Kiosk Deployment
+
+An automated setup script converts a fresh Debian 13 or Raspberry Pi OS Lite install (with SSH configured) into a dedicated WeatherBox kiosk. No desktop environment is required beforehand.
 
 **Prerequisites:**
 
-- Fresh Debian 13 ("Trixie") installation with SSH access
+- Fresh Debian 13 ("Trixie") or Raspberry Pi OS Lite (Trixie-based, 64-bit) installation with SSH access
 - Internet connectivity
-- Root access
+- Root access through `sudo`
+- A login account (not root) whose SSH key can pull the repository, such as a GitHub deploy key
+- For the server and full modes, a TLS certificate and key (see [systemd (setup script)](#systemd-setup-script))
 
 **Setup:**
 
-1. Get the code onto the machine (e.g., `git clone` or `scp`).
-2. Optionally pre-configure `setup.json` at the install path (see Kiosk Configuration above). Any missing values will be prompted interactively.
-3. Run the setup script:
+1. As the login account, clone the repository (for example, `git clone git@github.com:lyjia/weatherbox.git`). Do not clone with `sudo`.
+2. Optionally pre-configure `setup.json` in the clone (see Kiosk Configuration above). Any missing values will be prompted interactively.
+3. Place the TLS certificate and key at the paths in `setup.json`, or at the defaults.
+4. From the clone, run the setup script:
 
 ```bash
 # Full setup (Rails app + X11 + Firefox kiosk display on one machine)
@@ -233,9 +243,11 @@ sudo script/initial_setup.sh --server-only
 sudo script/initial_setup.sh --kiosk-only
 ```
 
-The bootstrap shim installs Ruby if needed, then runs `initial_setup.rb`. The three modes allow flexible deployment: run everything on a single machine (default), or split the server and display across separate devices using `--server-only` and `--kiosk-only`.
+The bootstrap shim installs Ruby and git if needed, pulls the latest code (unless `--pull=no`), then runs `initial_setup.rb`. The three modes allow flexible deployment: run everything on a single machine (default), or split the server and display across separate devices using `--server-only` and `--kiosk-only`.
 
 The script is idempotent and safe to re-run.
+
+The kiosk display runs as `weatherbox-kiosk`, which reads `setup.json` and the session scripts from the clone. Debian 13 creates home directories with mode `0700`, which blocks that user; the script prints a warning if so. To allow access, run `sudo chmod o+x /home/<user>` for the clone owner's home directory. The kiosk's Firefox also needs your CA, as described above.
 
 **Managing the kiosk:**
 
@@ -244,10 +256,10 @@ The script is idempotent and safe to re-run.
 sudo systemctl start weatherbox-kiosk
 sudo systemctl stop weatherbox-kiosk
 
-# Switch between kiosk (Firefox fullscreen) and MATE desktop
-sudo /opt/weatherbox/script/kiosk-switch.sh kiosk
-sudo /opt/weatherbox/script/kiosk-switch.sh mate
-sudo /opt/weatherbox/script/kiosk-switch.sh status
+# Switch between kiosk (Firefox fullscreen) and MATE desktop (run from the clone)
+sudo script/kiosk-switch.sh kiosk
+sudo script/kiosk-switch.sh mate
+sudo script/kiosk-switch.sh status
 
 # View application logs (stored in volatile journal)
 journalctl -u weatherbox -f
