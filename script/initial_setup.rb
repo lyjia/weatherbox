@@ -23,6 +23,7 @@ require "fileutils"
 require "open3"
 require "digest"
 require "etc"
+require_relative "../lib/weatherbox/tls_env"
 
 MODE = if ARGV.include?("--server-only")
          :server
@@ -65,6 +66,18 @@ SESSION_SCRIPTS    = %w[kiosk-session.sh mate-session.sh kiosk-switch.sh].freeze
 PERMISSION_BITS    = 0o7777
 SCRIPT_MODE        = 0o755
 ENV_FILE_MODE      = 0o600
+
+# TLS certificate and key are supplied by the user; the installer never creates
+# them. Ports default to the values Puma uses (lib/weatherbox/tls_env.rb).
+TLS_DIR               = "/etc/weatherbox/tls"
+DEFAULT_TLS_CERT_FILE = File.join(TLS_DIR, "server.crt")
+DEFAULT_TLS_KEY_FILE  = File.join(TLS_DIR, "server.key")
+TLS_CERT_MODE         = 0o644
+TLS_KEY_MODE          = 0o600
+
+LOCALHOST          = "localhost"
+HEALTH_CHECK_PATH  = "/up"
+UFW_ACTIVE_PATTERN = /^Status: active/
 
 BASE_PACKAGES      = %w[
   jq curl ruby git
@@ -211,6 +224,16 @@ def bundle_bin
   @bundle_bin ||= run("sh -c 'command -v bundle'", phase: "BUNDLER")
 end
 
+# True if the user can read the file, including traversing its parent directories.
+def readable_by?(user, path)
+  system("runuser", "-u", user, "--", "test", "-r", path)
+end
+
+# HTTPS URL for a host, omitting the port when it is the HTTPS default.
+def https_url(host, tls_port)
+  tls_port == Weatherbox::TlsEnv::DEFAULT_TLS_PORT ? "https://#{host}" : "https://#{host}:#{tls_port}"
+end
+
 # Run a shell command as the service user from the project directory.
 def run_in_project(cmd, phase:)
   run_as(SERVICE_USER, "cd #{PROJECT_DIR} && #{cmd}", phase: phase)
@@ -310,6 +333,8 @@ def phase_preflight
   settings = load_settings
   OBSOLETE_SETTINGS.each { |key| settings.delete(key) }
 
+  configure_tls_settings(settings) if setup_server?
+
   if setup_kiosk?
     # Detect display output
     if settings["display_output"].nil? || settings["display_output"] == "auto"
@@ -345,12 +370,45 @@ def phase_preflight
     # Apply defaults for any missing keys
     settings["kiosk_user"]   ||= KIOSK_USER
     settings["reboot_time"]  ||= "03:00"
-
-    save_settings(settings)
-    ok(phase, "Kiosk configuration saved to #{SETTINGS_FILE}")
   end
 
+  save_settings(settings)
+  ok(phase, "Configuration saved to #{SETTINGS_FILE}")
+
+  # Fail before installing anything if the TLS files are not in place
+  check_tls_files(settings, phase) if setup_server?
+
   settings
+end
+
+# Prompt for the TLS certificate and key paths, and fill in the listener ports.
+def configure_tls_settings(settings)
+  settings["tls_cert_file"] = prompt("TLS certificate file",
+    default: settings["tls_cert_file"] || DEFAULT_TLS_CERT_FILE)
+  settings["tls_key_file"] = prompt("TLS private key file",
+    default: settings["tls_key_file"] || DEFAULT_TLS_KEY_FILE)
+  settings["tls_port"] = port_setting(settings, "tls_port", Weatherbox::TlsEnv::DEFAULT_TLS_PORT)
+  settings["http_port"] = port_setting(settings, "http_port", Weatherbox::TlsEnv::DEFAULT_HTTP_PORT)
+end
+
+def port_setting(settings, key, default)
+  Integer(settings.fetch(key, default))
+rescue ArgumentError, TypeError
+  bail("#{key} in #{SETTINGS_FILE} must be an integer port number.")
+end
+
+def check_tls_files(settings, phase)
+  # Create the default directory so that it is clear where the files belong
+  FileUtils.mkdir_p(TLS_DIR)
+
+  cert, key = settings.values_at("tls_cert_file", "tls_key_file")
+  missing = [cert, key].reject { |path| File.file?(path) }
+  unless missing.empty?
+    bail("TLS file not found: #{missing.join(', ')}\n" \
+         "Place the certificate at #{cert} and the private key at #{key} " \
+         "(or set tls_cert_file and tls_key_file in #{SETTINGS_FILE}), then re-run.")
+  end
+  ok(phase, "TLS certificate and key present")
 end
 
 def load_settings
@@ -429,6 +487,14 @@ def phase_application(settings)
   end
 
   return unless setup_server?
+
+  # The private key must be readable only by the service user
+  key = settings["tls_key_file"]
+  ensure_permissions(key, mode: TLS_KEY_MODE, owner: SERVICE_USER, phase: phase)
+  ensure_permissions(settings["tls_cert_file"], mode: TLS_CERT_MODE, owner: SERVICE_USER, phase: phase)
+  unless readable_by?(SERVICE_USER, key)
+    log(phase, "WARNING: #{SERVICE_USER} cannot read #{key}. Check the permissions of its parent directories.")
+  end
 
   # Bundle install into vendor/bundle. Deployment mode is recorded in .bundle/config.
   log(phase, "Running bundle install...")
@@ -536,16 +602,19 @@ end
 
 # -- Phase 6: systemd Services -----------------------------------------------
 
-def phase_services
+def phase_services(settings)
   phase = "SERVICES"
   log(phase, "Configuring systemd services...")
 
   if setup_server?
-    # WeatherBox web application service
+    # WeatherBox web application service. Puma terminates TLS itself, and the
+    # ambient capability lets the unprivileged service user bind ports below 1024.
+    tls = Weatherbox::TlsEnv
     weatherbox_service = <<~UNIT
       [Unit]
       Description=WeatherBox Web Application
-      After=network.target
+      After=network-online.target
+      Wants=network-online.target
 
       [Service]
       Type=simple
@@ -554,6 +623,11 @@ def phase_services
       EnvironmentFile=#{ENV_FILE}
       Environment=RAILS_ENV=production
       Environment=RAILS_LOG_LEVEL=warn
+      Environment=#{tls::CERT_PATH_VAR}=#{settings['tls_cert_file']}
+      Environment=#{tls::KEY_PATH_VAR}=#{settings['tls_key_file']}
+      Environment=#{tls::TLS_PORT_VAR}=#{settings['tls_port']}
+      Environment=#{tls::HTTP_PORT_VAR}=#{settings['http_port']}
+      AmbientCapabilities=CAP_NET_BIND_SERVICE
       ExecStart=#{bundle_bin} exec puma -C config/puma.rb
       Restart=always
       RestartSec=5
@@ -625,6 +699,7 @@ def phase_services
 
   if setup_server?
     ensure_service("weatherbox.service", enabled: true, phase: phase)
+    configure_firewall(settings, phase)
   end
 
   if setup_kiosk?
@@ -632,6 +707,19 @@ def phase_services
     run("systemctl set-default graphical.target", phase: phase, abort_on_fail: false)
     ok(phase, "Default target set to graphical.target")
   end
+end
+
+# Open the HTTP and HTTPS ports when ufw is installed and active.
+def configure_firewall(settings, phase)
+  unless system("command -v ufw > /dev/null 2>&1") && run("ufw status", phase: phase).match?(UFW_ACTIVE_PATTERN)
+    skip(phase, "ufw not installed or not active")
+    return
+  end
+
+  settings.values_at("http_port", "tls_port").each do |port|
+    run("ufw allow #{port}/tcp", phase: phase)
+  end
+  ok(phase, "Firewall allows ports #{settings['http_port']} and #{settings['tls_port']}")
 end
 
 # -- Phase 7: Unattended Upgrades --------------------------------------------
@@ -654,7 +742,7 @@ end
 
 # -- Phase 8: Verification ---------------------------------------------------
 
-def phase_verify
+def phase_verify(settings)
   phase = "VERIFY"
   log(phase, "Starting verification...")
 
@@ -662,11 +750,13 @@ def phase_verify
     # (Re)start the web application so that pulled code and new settings take effect
     run("systemctl restart weatherbox.service", phase: phase)
 
-    # Poll health check
+    # Poll health check. -k skips certificate verification: the certificate is
+    # signed by the user's private CA, which may not be in the system trust store.
     log(phase, "Waiting for WeatherBox to become healthy...")
+    health_url = "#{https_url(LOCALHOST, settings['tls_port'])}#{HEALTH_CHECK_PATH}"
     healthy = false
     30.times do
-      if system("curl -sf http://localhost:3000/up > /dev/null 2>&1")
+      if system("curl -sfk #{health_url} > /dev/null 2>&1")
         healthy = true
         break
       end
@@ -690,6 +780,7 @@ def phase_verify
   puts "  Install path:      #{PROJECT_DIR}"
 
   if setup_server?
+    puts "  HTTPS URL:         #{https_url(Etc.uname[:nodename], settings['tls_port'])}"
     puts "  Service user:      #{SERVICE_USER}"
   end
 
@@ -743,9 +834,9 @@ def main
   phase_application(settings)
   phase_logging
   phase_display if setup_kiosk?
-  phase_services
+  phase_services(settings)
   phase_upgrades(settings)
-  phase_verify
+  phase_verify(settings)
 end
 
 main
