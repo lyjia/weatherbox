@@ -25,6 +25,8 @@ require "digest"
 require "etc"
 require "erb"
 require "shellwords"
+require "securerandom"
+require "io/console"
 require_relative "../lib/weatherbox/tls_env"
 
 MODE = if ARGV.include?("--server-only")
@@ -65,7 +67,8 @@ OBSOLETE_SETTINGS  = %w[install_path app_user kiosk_user].freeze
 
 PERMISSION_BITS    = 0o7777
 ENV_FILE_MODE      = 0o600
-SETTINGS_FILE_MODE = 0o644
+# setup.json holds the VNC password, so only its owner may read it.
+SETTINGS_FILE_MODE = 0o600
 CONFIG_FILE_MODE   = 0o644
 EXECUTABLE_MODE    = 0o755
 
@@ -136,8 +139,18 @@ LABWC_AUTOSTART_FILE  = "autostart"
 LABWC_MENU_FILE       = "menu.xml"
 TEMPLATE_EXTENSION    = ".erb"
 
-# wayvnc config, relative to the session user's home directory.
+# wayvnc config, relative to the session user's home directory. It holds the
+# VNC password, so only its owner may read it.
 WAYVNC_CONFIG_RELATIVE = ".config/wayvnc/config"
+WAYVNC_CONFIG_MODE     = 0o600
+DEFAULT_VNC_ADDRESS    = "0.0.0.0"
+DEFAULT_VNC_PORT       = 5900
+# Random bytes in a generated VNC password (base64-encoded to 24 characters).
+VNC_PASSWORD_BYTES     = 18
+# wayvnc added allow_broken_crypto (legacy VNC password authentication) in
+# 0.10.0. Older versions, including Debian 13's 0.9.1, refuse to start when the
+# config contains a key they do not know.
+WAYVNC_BROKEN_CRYPTO_MIN_VERSION = "0.10.0"
 
 AUTO_DISPLAY_OUTPUT   = "auto"
 DEFAULT_ROTATION      = "normal"
@@ -214,6 +227,16 @@ def prompt(question, default: nil)
   print ": "
   answer = $stdin.gets&.strip
   answer.nil? || answer.empty? ? default : answer
+end
+
+# Prompt without echoing the answer. Returns nil when not interactive.
+def prompt_secret(question)
+  return nil unless interactive?
+
+  print "#{question}: "
+  answer = $stdin.noecho(&:gets)
+  puts
+  answer&.strip
 end
 
 def prompt_choice(question, choices, phase: "PROMPT")
@@ -395,7 +418,9 @@ def phase_preflight
   settings = load_settings
   OBSOLETE_SETTINGS.each { |key| settings.delete(key) }
 
-  configure_tls_settings(settings) if setup_server?
+  # Puma serves the TLS certificate in server modes and wayvnc uses it in kiosk
+  # modes, so every mode needs it.
+  configure_tls_settings(settings) if setup_server? || setup_kiosk?
 
   if setup_kiosk?
     # Detect display output. If none is found, keep "auto": the session's
@@ -437,6 +462,8 @@ def phase_preflight
       settings["url"] ||= local_url
     end
 
+    configure_vnc_settings(settings, phase)
+
     # Apply defaults for any missing keys
     settings["reboot_time"]  ||= "03:00"
   end
@@ -445,7 +472,7 @@ def phase_preflight
   ok(phase, "Configuration saved to #{SETTINGS_FILE}")
 
   # Fail before installing anything if the TLS files are not in place
-  check_tls_files(settings, phase) if setup_server?
+  check_tls_files(settings, phase) if setup_server? || setup_kiosk?
 
   settings
 end
@@ -458,6 +485,22 @@ def configure_tls_settings(settings)
     default: settings["tls_key_file"] || DEFAULT_TLS_KEY_FILE)
   settings["tls_port"] = port_setting(settings, "tls_port", Weatherbox::TlsEnv::DEFAULT_TLS_PORT)
   settings["http_port"] = port_setting(settings, "http_port", Weatherbox::TlsEnv::DEFAULT_HTTP_PORT)
+end
+
+# Fill in the wayvnc listener and credentials. The password is prompted for
+# only when missing; a blank answer, or a non-interactive run, generates one.
+def configure_vnc_settings(settings, phase)
+  settings["vnc_address"] ||= DEFAULT_VNC_ADDRESS
+  settings["vnc_port"] = port_setting(settings, "vnc_port", DEFAULT_VNC_PORT)
+  settings["vnc_username"] ||= SERVICE_USER
+  return unless settings["vnc_password"].to_s.empty?
+
+  password = prompt_secret("VNC password (leave blank to generate one)")
+  if password.to_s.empty?
+    password = SecureRandom.base64(VNC_PASSWORD_BYTES)
+    log(phase, "Generated a VNC password. It is stored as vnc_password in #{SETTINGS_FILE}.")
+  end
+  settings["vnc_password"] = password
 end
 
 def port_setting(settings, key, default)
@@ -475,7 +518,8 @@ def check_tls_files(settings, phase)
   unless missing.empty?
     bail("TLS file not found: #{missing.join(', ')}\n" \
          "Place the certificate at #{cert} and the private key at #{key} " \
-         "(or set tls_cert_file and tls_key_file in #{SETTINGS_FILE}), then re-run.")
+         "(or set tls_cert_file and tls_key_file in #{SETTINGS_FILE}), then re-run. " \
+         "Kiosk-only mode needs them too, for wayvnc's TLS encryption.")
   end
   ok(phase, "TLS certificate and key present")
 end
@@ -549,15 +593,16 @@ def phase_application(settings)
   # The display session runs as the clone owner
   ensure_groups(SERVICE_USER, SESSION_GROUPS, phase: phase) if setup_kiosk?
 
-  return unless setup_server?
-
-  # The private key must be readable only by the service user
+  # Puma and wayvnc both run as the service user. The private key must be
+  # readable only by that user.
   key = settings["tls_key_file"]
   ensure_permissions(key, mode: TLS_KEY_MODE, owner: SERVICE_USER, phase: phase)
   ensure_permissions(settings["tls_cert_file"], mode: TLS_CERT_MODE, owner: SERVICE_USER, phase: phase)
   unless readable_by?(SERVICE_USER, key)
     log(phase, "WARNING: #{SERVICE_USER} cannot read #{key}. Check the permissions of its parent directories.")
   end
+
+  return unless setup_server?
 
   # Bundle install into vendor/bundle, skipping development and test gems.
   # Both settings are recorded in .bundle/config.
@@ -649,6 +694,8 @@ def phase_display(settings)
     end
   end
 
+  write_wayvnc_config(settings, phase)
+
   # Firefox ESR policy: suppress first-run wizard, update checks, session restore
   firefox_policy = JSON.pretty_generate({
     "policies" => {
@@ -666,6 +713,45 @@ def phase_display(settings)
     }
   })
   ensure_file("/etc/firefox-esr/policies/policies.json", firefox_policy, phase: phase)
+end
+
+# Write the session user's wayvnc config, which autostart passes to wayvnc.
+def write_wayvnc_config(settings, phase)
+  path = File.join(Etc.getpwnam(SERVICE_USER).dir, WAYVNC_CONFIG_RELATIVE)
+  # Create missing parent directories as the user so that it owns them
+  run_as(SERVICE_USER, "mkdir -p #{File.dirname(path)}", phase: phase)
+
+  broken_crypto = if wayvnc_supports_broken_crypto?(phase)
+                    "allow_broken_crypto=true"
+                  else
+                    "# allow_broken_crypto needs wayvnc #{WAYVNC_BROKEN_CRYPTO_MIN_VERSION} or later; " \
+                      "re-run the installer after upgrading."
+                  end
+  config = <<~CONF
+    # WeatherBox wayvnc config. Rendered by script/initial_setup.rb from
+    # setup.json. Edits are overwritten.
+    # TLS (VeNCrypt) encrypts connections from modern clients. relax_encryption
+    # and allow_broken_crypto admit legacy VNC password clients such as RealVNC
+    # Viewer and xrdp's VNC backend, which is the hook for RDP later.
+    address=#{settings['vnc_address']}
+    port=#{settings['vnc_port']}
+    enable_auth=true
+    relax_encryption=true
+    #{broken_crypto}
+    username=#{settings['vnc_username']}
+    password=#{settings['vnc_password']}
+    private_key_file=#{settings['tls_key_file']}
+    certificate_file=#{settings['tls_cert_file']}
+  CONF
+  ensure_file(path, config, phase: phase)
+  ensure_permissions(path, mode: WAYVNC_CONFIG_MODE, owner: SERVICE_USER, phase: phase)
+end
+
+# True if the installed wayvnc accepts the allow_broken_crypto key.
+def wayvnc_supports_broken_crypto?(phase)
+  # Debian version, e.g. "0.9.1-1" or "1:0.10.0-1": drop the epoch and revision
+  version = run("dpkg-query -W -f='${Version}' wayvnc", phase: phase).sub(/\A\d+:/, "")[/\A[\d.]+/]
+  version && Gem::Version.new(version) >= Gem::Version.new(WAYVNC_BROKEN_CRYPTO_MIN_VERSION)
 end
 
 # Values that the labwc templates in etc/labwc/ use. A nil output means
@@ -747,10 +833,8 @@ def phase_services(settings)
 
   run("systemctl daemon-reload", phase: phase)
 
-  if setup_server?
-    ensure_service("weatherbox.service", enabled: true, phase: phase)
-    configure_firewall(settings, phase)
-  end
+  ensure_service("weatherbox.service", enabled: true, phase: phase) if setup_server?
+  configure_firewall(settings, phase)
 
   if setup_kiosk?
     ensure_service(display_unit(KIOSK_DISPLAY_MODE), enabled: true, phase: phase)
@@ -799,17 +883,21 @@ def display_service(mode, server_deps)
   UNIT
 end
 
-# Open the HTTP and HTTPS ports when ufw is installed and active.
+# Open the server's HTTP and HTTPS ports, and the kiosk's VNC port, when ufw
+# is installed and active.
 def configure_firewall(settings, phase)
   unless system("command -v ufw > /dev/null 2>&1") && run("ufw status", phase: phase).match?(UFW_ACTIVE_PATTERN)
     skip(phase, "ufw not installed or not active")
     return
   end
 
-  settings.values_at("http_port", "tls_port").each do |port|
+  ports = []
+  ports += settings.values_at("http_port", "tls_port") if setup_server?
+  ports << settings["vnc_port"] if setup_kiosk?
+  ports.each do |port|
     run("ufw allow #{port}/tcp", phase: phase)
   end
-  ok(phase, "Firewall allows ports #{settings['http_port']} and #{settings['tls_port']}")
+  ok(phase, "Firewall allows ports #{ports.join(', ')}")
 end
 
 # -- Phase 7: Unattended Upgrades --------------------------------------------
@@ -877,6 +965,7 @@ def phase_verify(settings)
   if setup_kiosk?
     puts "  Display user:      #{SERVICE_USER}"
     puts "  Kiosk URL:         #{settings['url']}"
+    puts "  VNC:               #{settings['vnc_address']}:#{settings['vnc_port']} (user #{settings['vnc_username']})"
   end
 
   services = []
