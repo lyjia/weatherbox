@@ -29,10 +29,18 @@ Rails.application.configure do
   # Force all access to the app over SSL, use Strict-Transport-Security, and use secure cookies.
   config.force_ssl = true
 
-  # Redirect plain HTTP requests to the port Puma serves TLS on, when it is not the HTTPS default.
+  # Loopback clients, such as a kiosk browser on the same machine, get plain HTTP
+  # without a certificate; all other plain-HTTP clients are redirected to HTTPS.
+  # The peer address comes from REMOTE_ADDR rather than remote_ip, because
+  # remote_ip trusts X-Forwarded-For, which any LAN client could spoof.
+  # The redirect targets the port Puma serves TLS on, when it is not the HTTPS default.
+  ssl_redirect = {
+    exclude: ->(request) { Weatherbox::TlsEnv.loopback_address?(request.get_header("REMOTE_ADDR")) }
+  }
   if Weatherbox::TlsEnv.tls_port != Weatherbox::TlsEnv::DEFAULT_TLS_PORT
-    config.ssl_options = { redirect: { port: Weatherbox::TlsEnv.tls_port } }
+    ssl_redirect[:port] = Weatherbox::TlsEnv.tls_port
   end
+  config.ssl_options = { redirect: ssl_redirect }
 
   # Skip http-to-https redirect for the default health check endpoint.
   # config.ssl_options = { redirect: { exclude: ->(request) { request.path == "/up" } } }

@@ -110,13 +110,13 @@ The install path (the clone's location) and the service user (the clone's owner)
 |---------|------|---------|-------------|
 | `display_output` | String | `"auto"` | xrandr output name (e.g., `"HDMI-1"`). `"auto"` detects the first connected output. |
 | `rotation` | String | `"normal"` | Display rotation: `"normal"`, `"left"`, `"right"`, or `"inverted"`. |
-| `url` | String | `"https://localhost"` | URL that Firefox opens in kiosk mode. The default includes the port when `tls_port` is not 443. |
+| `url` | String | `"http://localhost"` | URL that Firefox opens in kiosk mode. A kiosk browser on the same machine uses plain HTTP, which the server serves to loopback clients without redirecting to HTTPS, so the kiosk never needs the CA. The default includes the port when `http_port` is not 80. |
 | `kiosk_user` | String | `"weatherbox-kiosk"` | System user that runs the X display session. |
 | `reboot_time` | String | `"03:00"` | Time for unattended-upgrade conditional reboot (24h format). |
 | `tls_cert_file` | String | `"/etc/weatherbox/tls/server.crt"` | PEM certificate that Puma serves. Server modes only. |
 | `tls_key_file` | String | `"/etc/weatherbox/tls/server.key"` | PEM private key for the certificate. Server modes only. |
 | `tls_port` | Integer | `443` | HTTPS listener port. |
-| `http_port` | Integer | `80` | Plain HTTP listener port. Requests are redirected to HTTPS. |
+| `http_port` | Integer | `80` | Plain HTTP listener port. Requests are redirected to HTTPS, except those from the machine itself (loopback). |
 
 Example `setup.json`:
 
@@ -124,7 +124,7 @@ Example `setup.json`:
 {
   "display_output": "HDMI-1",
   "rotation": "left",
-  "url": "https://localhost",
+  "url": "http://localhost",
   "kiosk_user": "weatherbox-kiosk",
   "reboot_time": "03:00",
   "tls_cert_file": "/etc/weatherbox/tls/server.crt",
@@ -190,12 +190,12 @@ The application serves both the backend API and the frontend from a single Puma 
 - Pulls the latest code first, as the clone's owner, so that git uses that account's SSH key (for example, a GitHub deploy key). Pass `--pull=no` to skip the pull. If the pull fails, setup continues with the code already present.
 - Runs the service as the clone's owner, with the `CAP_NET_BIND_SERVICE` capability so that it can bind ports 80 and 443. The clone must belong to a login account, not root.
 - Installs gems into `vendor/bundle` (Bundler deployment mode), prepares the database, and precompiles assets.
-- Starts Puma with TLS: HTTPS on port 443, and plain HTTP on port 80, which redirects to HTTPS.
+- Starts Puma with TLS: HTTPS on port 443, and plain HTTP on port 80, which redirects to HTTPS. Requests from the machine itself (loopback) are served over plain HTTP instead.
 - Opens both ports in `ufw` if it is active.
 
 **TLS certificate:** Provide your own certificate and private key; the script never generates them. By default, the script expects them at `/etc/weatherbox/tls/server.crt` and `/etc/weatherbox/tls/server.key`. It creates `/etc/weatherbox/tls/` if needed, prompts for both paths, and stops before installing anything if either file is missing. It then gives the files to the service user, with mode `0600` for the key and `0644` for the certificate. To change the paths or ports, edit the `tls_*` and `http_port` keys in `setup.json` (see [Kiosk Configuration](#kiosk-configuration-setupjson)).
 
-Clients must trust the certificate authority (CA) that signed the certificate. Add your CA to each client's trust store. Firefox keeps its own certificate store, separate from the operating system's, so import the CA into Firefox as well.
+Clients must trust the certificate authority (CA) that signed the certificate. Add your CA to each client's trust store. Firefox keeps its own certificate store, separate from the operating system's, so import the CA into Firefox as well. A kiosk on the same machine as the server uses plain HTTP and does not need the CA. HSTS is per host, so if a browser on the device ever visits `https://localhost`, it will force HTTPS for `http://localhost` afterwards until its HSTS state is cleared.
 
 **Updating:** Re-run the script with the same mode, for example `sudo script/initial_setup.sh --server-only`. It pulls the latest code, updates gems, runs database migrations, precompiles assets, and restarts the service.
 
@@ -247,7 +247,7 @@ The bootstrap shim installs Ruby and git if needed, pulls the latest code (unles
 
 The script is idempotent and safe to re-run.
 
-The kiosk display runs as `weatherbox-kiosk`, which reads `setup.json` and the session scripts from the clone. Debian 13 creates home directories with mode `0700`, which blocks that user; the script prints a warning if so. To allow access, run `sudo chmod o+x /home/<user>` for the clone owner's home directory. The kiosk's Firefox also needs your CA, as described above.
+The kiosk display runs as `weatherbox-kiosk`, which reads `setup.json` and the session scripts from the clone. Debian 13 creates home directories with mode `0700`, which blocks that user; the script prints a warning if so. To allow access, run `sudo chmod o+x /home/<user>` for the clone owner's home directory. A kiosk-only device that opens a remote server's HTTPS URL needs your CA in its Firefox, as described above.
 
 **Managing the kiosk:**
 

@@ -62,4 +62,16 @@ class Weatherbox::TlsEnvTest < ActiveSupport::TestCase
 
     assert_raises(ArgumentError) { Weatherbox::TlsEnv.tls_port }
   end
+
+  test "loopback addresses are recognized" do
+    [ "127.0.0.1", "::1", "::ffff:127.0.0.1" ].each do |address|
+      assert Weatherbox::TlsEnv.loopback_address?(address), address
+    end
+  end
+
+  test "non-loopback and invalid addresses are not loopback" do
+    [ "192.168.1.10", "", nil, "garbage" ].each do |address|
+      assert_not Weatherbox::TlsEnv.loopback_address?(address), address.inspect
+    end
+  end
 end

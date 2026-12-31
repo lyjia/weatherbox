@@ -1,3 +1,5 @@
+require "ipaddr"
+
 module Weatherbox
   # TLS listener settings read from environment variables.
   #
@@ -37,6 +39,14 @@ module Weatherbox
 
     def http_port
       Integer(env_value(HTTP_PORT_VAR) || DEFAULT_HTTP_PORT)
+    end
+
+    # True if the address is an IPv4 or IPv6 loopback address, including
+    # IPv4-mapped IPv6 (::ffff:127.0.0.1). Invalid or missing input is false.
+    def loopback_address?(address)
+      IPAddr.new(address.to_s).loopback?
+    rescue IPAddr::Error
+      false
     end
 
     # Returns the variable's value, treating unset and empty values alike as nil.

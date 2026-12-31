@@ -10,7 +10,7 @@ SETTINGS_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/setup.json"
 
 OUTPUT=$(jq -r '.display_output // "auto"' "$SETTINGS_FILE")
 ROTATION=$(jq -r '.rotation // "normal"' "$SETTINGS_FILE")
-URL=$(jq -r '.url // "https://localhost"' "$SETTINGS_FILE")
+URL=$(jq -r '.url // "http://localhost"' "$SETTINGS_FILE")
 
 # Apply display rotation
 if [ "$OUTPUT" != "auto" ]; then

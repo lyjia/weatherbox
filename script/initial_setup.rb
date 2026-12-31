@@ -77,6 +77,8 @@ TLS_CERT_MODE         = 0o644
 TLS_KEY_MODE          = 0o600
 
 LOCALHOST          = "localhost"
+HTTP_SCHEME        = "http"
+HTTPS_SCHEME       = "https"
 HEALTH_CHECK_PATH  = "/up"
 UFW_ACTIVE_PATTERN = /^Status: active/
 
@@ -230,9 +232,9 @@ def readable_by?(user, path)
   system("runuser", "-u", user, "--", "test", "-r", path)
 end
 
-# HTTPS URL for a host, omitting the port when it is the HTTPS default.
-def https_url(host, tls_port)
-  tls_port == Weatherbox::TlsEnv::DEFAULT_TLS_PORT ? "https://#{host}" : "https://#{host}:#{tls_port}"
+# URL for a host, omitting the port when it is the scheme's default.
+def server_url(scheme, host, port, default_port)
+  port == default_port ? "#{scheme}://#{host}" : "#{scheme}://#{host}:#{port}"
 end
 
 # Run a shell command as the service user from the project directory.
@@ -360,9 +362,12 @@ def phase_preflight
       )
     end
 
-    # Default to the local server's HTTPS listener. In kiosk-only mode, prompt
-    # for the server URL since it may not be localhost.
-    local_url = https_url(LOCALHOST, port_setting(settings, "tls_port", Weatherbox::TlsEnv::DEFAULT_TLS_PORT))
+    # Default to the local server's plain HTTP listener, which serves loopback
+    # clients without redirecting to HTTPS, so the kiosk never needs the CA.
+    # In kiosk-only mode, prompt for the server URL since it may not be localhost.
+    local_url = server_url(HTTP_SCHEME, LOCALHOST,
+      port_setting(settings, "http_port", Weatherbox::TlsEnv::DEFAULT_HTTP_PORT),
+      Weatherbox::TlsEnv::DEFAULT_HTTP_PORT)
     if MODE == :kiosk
       settings["url"] = prompt("WeatherBox server URL", default: settings["url"] || local_url)
     else
@@ -765,7 +770,7 @@ def phase_verify(settings)
     # Poll health check. -k skips certificate verification: the certificate is
     # signed by the user's private CA, which may not be in the system trust store.
     log(phase, "Waiting for WeatherBox to become healthy...")
-    health_url = "#{https_url(LOCALHOST, settings['tls_port'])}#{HEALTH_CHECK_PATH}"
+    health_url = "#{server_url(HTTPS_SCHEME, LOCALHOST, settings['tls_port'], Weatherbox::TlsEnv::DEFAULT_TLS_PORT)}#{HEALTH_CHECK_PATH}"
     healthy = false
     30.times do
       if system("curl -sfk #{health_url} > /dev/null 2>&1")
@@ -792,7 +797,7 @@ def phase_verify(settings)
   puts "  Install path:      #{PROJECT_DIR}"
 
   if setup_server?
-    puts "  HTTPS URL:         #{https_url(Etc.uname[:nodename], settings['tls_port'])}"
+    puts "  HTTPS URL:         #{server_url(HTTPS_SCHEME, Etc.uname[:nodename], settings['tls_port'], Weatherbox::TlsEnv::DEFAULT_TLS_PORT)}"
     puts "  Service user:      #{SERVICE_USER}"
   end
 
