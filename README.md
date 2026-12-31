@@ -104,11 +104,11 @@ Example `settings.json`:
 
 Kiosk and deployment settings are stored separately in `setup.json` in the project root of the clone that the setup script runs from. `script/initial_setup.rb` creates this file and fills in missing values. Keys are flat (no nesting).
 
-The install path (the clone's location), the service user (the clone's owner), and the kiosk display user (`weatherbox-kiosk`) are fixed, not configured.
+The install path (the clone's location) and the service user (the clone's owner, which also runs the display session) are fixed, not configured.
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `display_output` | String | `"auto"` | xrandr output name (e.g., `"HDMI-1"`). `"auto"` detects the first connected output. |
+| `display_output` | String | `"auto"` | DRM connector name (e.g., `"HDMI-A-1"`). `"auto"` uses the first connected output. |
 | `rotation` | String | `"normal"` | Display rotation: `"normal"`, `"left"`, `"right"`, or `"inverted"`. |
 | `url` | String | `"http://localhost"` | URL that Firefox opens in kiosk mode. A kiosk browser on the same machine uses plain HTTP, which the server serves to loopback clients without redirecting to HTTPS, so the kiosk never needs the CA. The default includes the port when `http_port` is not 80. |
 | `reboot_time` | String | `"03:00"` | Time for unattended-upgrade conditional reboot (24h format). |
@@ -121,7 +121,7 @@ Example `setup.json`:
 
 ```json
 {
-  "display_output": "HDMI-1",
+  "display_output": "HDMI-A-1",
   "rotation": "left",
   "url": "http://localhost",
   "reboot_time": "03:00",
@@ -231,13 +231,13 @@ An automated setup script converts a fresh Debian 13 or Raspberry Pi OS Lite ins
 4. From the clone, run the setup script:
 
 ```bash
-# Full setup (Rails app + X11 + Firefox kiosk display on one machine)
+# Full setup (Rails app + labwc + Firefox kiosk display on one machine)
 sudo script/initial_setup.sh
 
 # Server only (Rails/Puma service, no display components)
 sudo script/initial_setup.sh --server-only
 
-# Kiosk only (X11 + Firefox display, no Rails app; prompts for server URL)
+# Kiosk only (labwc + Firefox display, no Rails app; prompts for server URL)
 sudo script/initial_setup.sh --kiosk-only
 ```
 
@@ -245,7 +245,7 @@ The bootstrap shim installs Ruby and git if needed, pulls the latest code (unles
 
 The script is idempotent and safe to re-run.
 
-The kiosk display runs as `weatherbox-kiosk`, which reads `setup.json` and the session scripts from the clone. Debian 13 creates home directories with mode `0700`, which blocks that user; the script prints a warning if so. To allow access, run `sudo chmod o+x /home/<user>` for the clone owner's home directory. A kiosk-only device that opens a remote server's HTTPS URL needs your CA in its Firefox, as described above.
+The display session runs as the clone owner. A kiosk-only device that opens a remote server's HTTPS URL needs your CA in its Firefox, as described above.
 
 **Managing the kiosk:**
 
@@ -254,9 +254,9 @@ The kiosk display runs as `weatherbox-kiosk`, which reads `setup.json` and the s
 sudo systemctl start weatherbox-kiosk
 sudo systemctl stop weatherbox-kiosk
 
-# Switch between kiosk (Firefox fullscreen) and MATE desktop (run from the clone)
+# Switch between kiosk (Firefox fullscreen) and labwc desktop (run from the clone)
 sudo script/kiosk-switch.sh kiosk
-sudo script/kiosk-switch.sh mate
+sudo script/kiosk-switch.sh desktop
 sudo script/kiosk-switch.sh status
 
 # View application logs (stored in volatile journal)
