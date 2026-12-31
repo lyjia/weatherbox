@@ -1,4 +1,5 @@
 require "active_support/core_ext/integer/time"
+require_relative "../../lib/weatherbox/tls_env"
 
 Rails.application.configure do
   # Settings specified here will take precedence over those in config/application.rb.
@@ -21,11 +22,17 @@ Rails.application.configure do
   # Enable serving of images, stylesheets, and JavaScripts from an asset server.
   # config.asset_host = "http://assets.example.com"
 
-  # Assume all access to the app is happening through a SSL-terminating reverse proxy.
-  config.assume_ssl = true
+  # Puma terminates TLS itself (see config/puma.rb), so the request scheme is accurate.
+  # Assuming SSL would make plain HTTP requests look secure, and force_ssl would never redirect them.
+  config.assume_ssl = false
 
   # Force all access to the app over SSL, use Strict-Transport-Security, and use secure cookies.
   config.force_ssl = true
+
+  # Redirect plain HTTP requests to the port Puma serves TLS on, when it is not the HTTPS default.
+  if Weatherbox::TlsEnv.tls_port != Weatherbox::TlsEnv::DEFAULT_TLS_PORT
+    config.ssl_options = { redirect: { port: Weatherbox::TlsEnv.tls_port } }
+  end
 
   # Skip http-to-https redirect for the default health check endpoint.
   # config.ssl_options = { redirect: { exclude: ->(request) { request.path == "/up" } } }
