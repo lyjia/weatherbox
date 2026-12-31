@@ -110,6 +110,7 @@ The install path (the clone's location) and the service user (the clone's owner,
 |---------|------|---------|-------------|
 | `display_output` | String | `"auto"` | DRM connector name (e.g., `"HDMI-A-1"`). `"auto"` uses the first connected output. |
 | `rotation` | String | `"normal"` | Display rotation: `"normal"`, `"left"`, `"right"`, or `"inverted"`. |
+| `touch_calibration_matrix` | String | unset | Optional libinput calibration matrix for the touchscreen (six numbers, e.g. `"0 1 0 -1 0 1"`). Leave unset; the compositor already rotates touch input with the display. |
 | `url` | String | `"http://localhost"` | URL that Firefox opens in kiosk mode. A kiosk browser on the same machine uses plain HTTP, which the server serves to loopback clients without redirecting to HTTPS, so the kiosk never needs the CA. The default includes the port when `http_port` is not 80. |
 | `reboot_time` | String | `"03:00"` | Time for unattended-upgrade conditional reboot (24h format). |
 | `tls_cert_file` | String | `"/etc/weatherbox/tls/server.crt"` | PEM certificate that Puma serves, and that wayvnc uses for TLS. Required in every mode. |
@@ -264,12 +265,12 @@ The script is idempotent and safe to re-run. A kiosk-only device that opens a re
 - The display stays on. Nothing in the session blanks the screen or turns it off when idle.
 - To change the output, rotation, or URL, edit `setup.json` and re-run the script, which re-renders the labwc configuration.
 
-**Touchscreen orientation:** After first boot with a rotated display, tap each corner of the screen and check that the touch lands under your finger. The script rotates touch input with a libinput calibration matrix in `rc.xml`. If touches land on the opposite side of the screen after a `left` or `right` rotation, swap the `left` and `right` matrices in `TOUCH_CALIBRATION` in `script/initial_setup.rb`, then re-run the script.
+**Touchscreen orientation:** The compositor rotates touch input together with the display, so no calibration is needed for a rotated panel. After first boot, tap each corner of the screen and check that the touch lands under your finger. If it does not, set `touch_calibration_matrix` in `setup.json` (for example `"0 1 0 -1 0 1"` or `"0 -1 1 1 0 0"` for a 90-degree correction, `"-1 0 1 0 -1 1"` for 180 degrees) and re-run the script.
 
 **Remote viewing (VNC):** Each session runs [wayvnc](https://github.com/any1/wayvnc), which shares the live display on `vnc_address`:`vnc_port` (by default, all addresses on port 5900). The script writes its configuration to `~/.config/wayvnc/config` for the clone owner, with mode `0600`, and opens `vnc_port` in `ufw` if it is active. Clients sign in with `vnc_username` and `vnc_password`.
 
 - **TigerVNC and Remmina** connect with TLS (VeNCrypt), using the TLS certificate and key above. Make the client trust your CA.
-- **RealVNC Viewer and other legacy clients** use plain VNC password authentication, which wayvnc allows only through its `allow_broken_crypto` option. That option needs wayvnc 0.10.0 or later. Debian 13 ships wayvnc 0.9.1, so on that version the script leaves the option out and legacy clients cannot connect. After upgrading wayvnc, re-run the script to enable it. Legacy VNC authentication uses only the first 8 characters of the password and does not encrypt the session, so use it only on a trusted network.
+- **RealVNC Viewer and other legacy clients** use plain VNC password authentication, which wayvnc allows only through its `allow_broken_crypto` option. That option needs wayvnc 0.10.0 or later. Raspberry Pi OS Trixie ships wayvnc 0.10.2, so legacy clients work there. Debian 13 ships wayvnc 0.9.1, so on plain Debian the script leaves the option out and legacy clients cannot connect. After upgrading wayvnc, re-run the script to enable it. Legacy VNC authentication uses only the first 8 characters of the password and does not encrypt the session, so use it only on a trusted network.
 
 **Remote desktop (RDP):** RDP access is possible through xrdp's VNC backend, which connects to wayvnc as a legacy VNC client. This approach is documented but untested, and it needs wayvnc 0.10.0 or later (see above).
 

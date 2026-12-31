@@ -155,31 +155,22 @@ WAYVNC_BROKEN_CRYPTO_MIN_VERSION = "0.10.0"
 AUTO_DISPLAY_OUTPUT   = "auto"
 DEFAULT_ROTATION      = "normal"
 
-# Rotation geometry. Rotation names follow xrandr: "left" rotates the picture
-# counter-clockwise, for a panel physically turned clockwise. Wayland output
-# transforms are counter-clockwise, so "left" maps to transform 90.
+# Rotation names follow xrandr: "left" rotates the picture counter-clockwise.
+# wlroots output transforms use the same direction, so "left" maps to 90.
 #
-# labwc applies no transform to touch input mapped to an output, so the
-# libinput calibration matrix carries the whole rotation: it maps native touch
-# coordinates, normalized to [0,1], into the rotated logical space. The matrix
-# "a b c d e f" maps (x, y) to (a*x + b*y + c, d*x + e*y + f). For "left", the
-# native top-left corner (0,0) ends up at the logical top-right (1,0).
-#
-# If touches land opposite to where you tap (rotated 180 degrees) after a left
-# or right rotation, swap the "left" and "right" matrices below; this is the
-# only place to change.
+# Touch input mapped to an output is rotated by the compositor together with
+# the output transform. Adding a libinput calibration matrix on top of that
+# rotates touch twice (observed on Raspberry Pi OS with labwc 0.20: touches
+# landed 180 degrees from the finger). The optional touch_calibration_matrix
+# setting therefore exists only for panels that need an explicit correction.
+# The matrix "a b c d e f" maps normalized (x, y) to (a*x + b*y + c, d*x + e*y + f).
 ROTATION_TRANSFORMS = {
   "normal"   => "normal",
   "left"     => "90",
   "right"    => "270",
   "inverted" => "180"
 }.freeze
-TOUCH_CALIBRATION = {
-  "normal"   => "1 0 0 0 1 0",
-  "left"     => "0 -1 1 1 0 0",
-  "right"    => "0 1 0 -1 0 1",
-  "inverted" => "-1 0 1 0 -1 1"
-}.freeze
+TOUCH_CALIBRATION_SETTING = "touch_calibration_matrix"
 ROTATION_VALUES = ROTATION_TRANSFORMS.keys.freeze
 
 # -- Helpers ------------------------------------------------------------------
@@ -765,7 +756,7 @@ def labwc_template_locals(settings, mode)
     kiosk: mode == KIOSK_DISPLAY_MODE,
     output: output == AUTO_DISPLAY_OUTPUT ? nil : output,
     transform: rotation == DEFAULT_ROTATION ? nil : ROTATION_TRANSFORMS.fetch(rotation),
-    touch_matrix: TOUCH_CALIBRATION.fetch(rotation),
+    touch_matrix: settings[TOUCH_CALIBRATION_SETTING],
     url: url,
     health_url: "#{url.chomp('/')}#{HEALTH_CHECK_PATH}",
     server_wait_seconds: SERVER_WAIT_SECONDS,
