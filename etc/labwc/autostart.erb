@@ -1,0 +1,38 @@
+#!/bin/sh
+# WeatherBox labwc autostart (<%= mode %> session).
+# Rendered by script/initial_setup.rb from setup.json. Edits are overwritten.
+# labwc runs this file with sh (not bash) after startup, with WAYLAND_DISPLAY set.
+set -u
+<% if transform -%>
+
+# Rotate the display.
+<% if output -%>
+OUTPUT=<%= Shellwords.escape(output) %>
+<% else -%>
+# display_output is "auto": use the first output that the compositor reports.
+OUTPUT=$(wlr-randr --json | jq -r '.[0].name')
+<% end -%>
+wlr-randr --output "$OUTPUT" --transform <%= transform %>
+<% end -%>
+
+# Remote viewing. Restart wayvnc whenever it exits, for example after an
+# output is unplugged and plugged back in.
+( while true; do wayvnc --config "$HOME/<%= wayvnc_config %>"; sleep <%= restart_delay %>; done ) &
+<% if kiosk -%>
+
+# Wait for the server to become healthy (-k: it may use a private CA), then
+# run Firefox fullscreen, restarting it whenever it exits.
+(
+    for _ in $(seq <%= server_wait_seconds %>); do
+        curl -sfk <%= Shellwords.escape(health_url) %> > /dev/null && break
+        sleep 1
+    done
+    while true; do
+        firefox-esr --kiosk <%= Shellwords.escape(url) %>
+        sleep <%= restart_delay %>
+    done
+) &
+<% else -%>
+
+waybar &
+<% end -%>

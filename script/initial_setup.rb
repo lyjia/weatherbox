@@ -14,8 +14,8 @@
 # The shell shim pulls the latest code before running this script.
 #
 # Modes:
-#   (default)       Full setup: Rails app + X11 + Firefox kiosk display
-#   --server-only   Rails server only: no X11, no display, no kiosk user
+#   (default)       Full setup: Rails app + labwc (Wayland) + Firefox kiosk display
+#   --server-only   Rails server only: no display components
 #   --kiosk-only    Kiosk display only: no Rails app. Prompts for server URL.
 
 require "json"
@@ -23,6 +23,8 @@ require "fileutils"
 require "open3"
 require "digest"
 require "etc"
+require "erb"
+require "shellwords"
 require_relative "../lib/weatherbox/tls_env"
 
 MODE = if ARGV.include?("--server-only")
@@ -50,30 +52,28 @@ ENV_FILE           = File.join(PROJECT_DIR, ".env")
 GEMFILE_LOCK       = File.join(PROJECT_DIR, "Gemfile.lock")
 # Gemfile groups that the server does not install.
 BUNDLE_WITHOUT_GROUPS = "development test"
-ROTATION_VALUES    = %w[normal left right inverted].freeze
 MIN_RUBY_VERSION   = "3.3"
 
 # The server runs as the owner of the clone: the login account whose SSH key
 # is the GitHub deploy key used to pull updates.
 PROJECT_OWNER_UID  = File.stat(PROJECT_DIR).uid
 SERVICE_USER       = Etc.getpwuid(PROJECT_OWNER_UID).name
-KIOSK_USER         = "weatherbox-kiosk"
 
 # Keys that earlier versions stored in setup.json. install_path and app_user
-# are now derived; kiosk_user was never read (the KIOSK_USER constant is used).
+# are now derived; kiosk_user was never read.
 OBSOLETE_SETTINGS  = %w[install_path app_user kiosk_user].freeze
 
-# Session scripts run in place from SCRIPT_DIR.
-SESSION_SCRIPTS    = %w[kiosk-session.sh mate-session.sh kiosk-switch.sh].freeze
-
 PERMISSION_BITS    = 0o7777
-SCRIPT_MODE        = 0o755
 ENV_FILE_MODE      = 0o600
 SETTINGS_FILE_MODE = 0o644
+CONFIG_FILE_MODE   = 0o644
+EXECUTABLE_MODE    = 0o755
+
+ETC_DIR            = "/etc/weatherbox"
 
 # TLS certificate and key are supplied by the user; the installer never creates
 # them. Ports default to the values Puma uses (lib/weatherbox/tls_env.rb).
-TLS_DIR               = "/etc/weatherbox/tls"
+TLS_DIR               = File.join(ETC_DIR, "tls")
 DEFAULT_TLS_CERT_FILE = File.join(TLS_DIR, "server.crt")
 DEFAULT_TLS_KEY_FILE  = File.join(TLS_DIR, "server.key")
 TLS_CERT_MODE         = 0o644
@@ -98,14 +98,76 @@ SERVER_PACKAGES    = %w[
   ruby-dev
 ].freeze
 
+# kbd provides chvt, which brings the display VT to the foreground.
 KIOSK_PACKAGES     = %w[
-  xserver-xorg xinit x11-xserver-utils
+  labwc wayvnc wlr-randr
   firefox-esr
-  mate-desktop-environment-core
-  unclutter
+  foot waybar
+  kbd
 ].freeze
 
 DISPLAY_MANAGERS   = %w[gdm gdm3 lightdm sddm].freeze
+
+# -- Display session (labwc on Wayland) ---------------------------------------
+
+# The display session runs as the clone owner. These groups grant access to
+# the GPU (video, render) and to the touchscreen and keyboard (input).
+SESSION_GROUPS        = %w[video render input].freeze
+
+# Two labwc sessions share tty7; each has its own systemd unit and config
+# directory. The kiosk runs Firefox fullscreen; the desktop is for maintenance.
+KIOSK_DISPLAY_MODE    = "kiosk"
+DESKTOP_DISPLAY_MODE  = "desktop"
+DISPLAY_MODES         = [KIOSK_DISPLAY_MODE, DESKTOP_DISPLAY_MODE].freeze
+# The kiosk always comes back; the desktop stays down after the user exits it.
+DISPLAY_RESTART_POLICY = { KIOSK_DISPLAY_MODE => "always", DESKTOP_DISPLAY_MODE => "on-failure" }.freeze
+DISPLAY_VT            = 7
+DISPLAY_TTY           = "tty#{DISPLAY_VT}"
+# Delay before systemd restarts a session, and before autostart restarts
+# Firefox or wayvnc.
+RESTART_DELAY_SECONDS = 3
+# How long the kiosk waits for the server's health check before opening Firefox.
+SERVER_WAIT_SECONDS   = 60
+
+LABWC_TEMPLATE_DIR    = File.join(PROJECT_DIR, "etc", "labwc")
+LABWC_CONFIG_DIR      = File.join(ETC_DIR, "labwc")
+LABWC_RC_FILE         = "rc.xml"
+LABWC_AUTOSTART_FILE  = "autostart"
+LABWC_MENU_FILE       = "menu.xml"
+TEMPLATE_EXTENSION    = ".erb"
+
+# wayvnc config, relative to the session user's home directory.
+WAYVNC_CONFIG_RELATIVE = ".config/wayvnc/config"
+
+AUTO_DISPLAY_OUTPUT   = "auto"
+DEFAULT_ROTATION      = "normal"
+
+# Rotation geometry. Rotation names follow xrandr: "left" rotates the picture
+# counter-clockwise, for a panel physically turned clockwise. Wayland output
+# transforms are counter-clockwise, so "left" maps to transform 90.
+#
+# labwc applies no transform to touch input mapped to an output, so the
+# libinput calibration matrix carries the whole rotation: it maps native touch
+# coordinates, normalized to [0,1], into the rotated logical space. The matrix
+# "a b c d e f" maps (x, y) to (a*x + b*y + c, d*x + e*y + f). For "left", the
+# native top-left corner (0,0) ends up at the logical top-right (1,0).
+#
+# If touches land opposite to where you tap (rotated 180 degrees) after a left
+# or right rotation, swap the "left" and "right" matrices below; this is the
+# only place to change.
+ROTATION_TRANSFORMS = {
+  "normal"   => "normal",
+  "left"     => "90",
+  "right"    => "270",
+  "inverted" => "180"
+}.freeze
+TOUCH_CALIBRATION = {
+  "normal"   => "1 0 0 0 1 0",
+  "left"     => "0 -1 1 1 0 0",
+  "right"    => "0 1 0 -1 0 1",
+  "inverted" => "-1 0 1 0 -1 1"
+}.freeze
+ROTATION_VALUES = ROTATION_TRANSFORMS.keys.freeze
 
 # -- Helpers ------------------------------------------------------------------
 
@@ -170,10 +232,6 @@ def prompt_choice(question, choices, phase: "PROMPT")
 
     puts "Invalid selection. Try again."
   end
-end
-
-def user_exists?(name)
-  system("id #{name} > /dev/null 2>&1")
 end
 
 def package_installed?(name)
@@ -264,16 +322,14 @@ def ensure_package(*names, phase: "PKG")
   end
 end
 
-def ensure_user(name, home:, shell:, system_user: true, groups: [], phase: "USER")
-  if user_exists?(name)
-    skip(phase, "User #{name} already exists")
+# Add the user to whichever of the groups it is not already in.
+def ensure_groups(user, groups, phase: "USER")
+  missing = groups - run("id -nG #{user}", phase: phase).split
+  if missing.empty?
+    skip(phase, "#{user} already in groups #{groups.join(', ')}")
   else
-    flags = system_user ? "-r" : ""
-    run("useradd #{flags} -m -d #{home} -s #{shell} #{name}", phase: phase)
-    ok(phase, "Created user #{name}")
-  end
-  groups.each do |g|
-    run("usermod -aG #{g} #{name}", phase: phase, abort_on_fail: false)
+    run("usermod -aG #{missing.join(',')} #{user}", phase: phase)
+    ok(phase, "Added #{user} to groups #{missing.join(', ')}")
   end
 end
 
@@ -342,8 +398,9 @@ def phase_preflight
   configure_tls_settings(settings) if setup_server?
 
   if setup_kiosk?
-    # Detect display output
-    if settings["display_output"].nil? || settings["display_output"] == "auto"
+    # Detect display output. If none is found, keep "auto": the session's
+    # autostart then picks the first output the compositor reports.
+    if settings["display_output"].nil? || settings["display_output"] == AUTO_DISPLAY_OUTPUT
       detected = detect_display_outputs
       if detected.length == 1
         settings["display_output"] = detected.first
@@ -353,16 +410,19 @@ def phase_preflight
           "Multiple display outputs detected. Select one:", detected, phase: phase
         )
       else
-        log(phase, "No connected display outputs detected; keeping 'auto'")
-        settings["display_output"] = "auto"
+        log(phase, "No connected display outputs detected; keeping '#{AUTO_DISPLAY_OUTPUT}'")
+        settings["display_output"] = AUTO_DISPLAY_OUTPUT
       end
     end
 
     # Prompt for rotation
-    if settings["rotation"].nil? || (interactive? && settings["rotation"] == "normal")
+    if settings["rotation"].nil? || (interactive? && settings["rotation"] == DEFAULT_ROTATION)
       settings["rotation"] = prompt_choice(
         "Select display rotation:", ROTATION_VALUES, phase: phase
       )
+    end
+    unless ROTATION_VALUES.include?(settings["rotation"])
+      bail("rotation in #{SETTINGS_FILE} must be one of: #{ROTATION_VALUES.join(', ')}.")
     end
 
     # Default to the local server's plain HTTP listener, which serves loopback
@@ -441,11 +501,10 @@ def detect_display_outputs
   Dir.glob("/sys/class/drm/card*-*/status").each do |status_file|
     next unless File.read(status_file).strip == "connected"
 
-    # Translate sysfs name (e.g., card0-HDMI-A-1) to xrandr name (HDMI-A-1)
+    # Strip the "cardN-" prefix from the sysfs name (e.g., card0-HDMI-A-1) to
+    # get the DRM connector name (HDMI-A-1), which Wayland uses as the output name
     dirname = File.basename(File.dirname(status_file))
-    # Strip "cardN-" prefix
-    xrandr_name = dirname.sub(/^card\d+-/, "")
-    outputs << xrandr_name
+    outputs << dirname.sub(/^card\d+-/, "")
   end
   outputs.sort
 end
@@ -487,23 +546,8 @@ end
 def phase_application(settings)
   phase = "APP"
 
-  if setup_kiosk?
-    # Create kiosk display user
-    ensure_user(KIOSK_USER,
-      home: "/home/#{KIOSK_USER}",
-      shell: "/usr/sbin/nologin",
-      groups: %w[video input],
-      phase: phase
-    )
-
-    # The session scripts read setup.json from the clone. Debian 13 home
-    # directories default to mode 0700, which blocks the kiosk user.
-    unless readable_by?(KIOSK_USER, SETTINGS_FILE)
-      log(phase, "WARNING: #{KIOSK_USER} cannot read #{SETTINGS_FILE}, so the kiosk session will fail. " \
-                 "Allow it to traverse the clone's parent directories, for example: " \
-                 "sudo chmod o+x #{File.dirname(PROJECT_DIR)}")
-    end
-  end
+  # The display session runs as the clone owner
+  ensure_groups(SERVICE_USER, SESSION_GROUPS, phase: phase) if setup_kiosk?
 
   return unless setup_server?
 
@@ -581,11 +625,11 @@ def phase_logging
   end
 end
 
-# -- Phase 5: Display & X Configuration --------------------------------------
+# -- Phase 5: Display (labwc on Wayland) -------------------------------------
 
-def phase_display
+def phase_display(settings)
   phase = "DISPLAY"
-  log(phase, "Configuring X11 display environment...")
+  log(phase, "Configuring labwc display sessions...")
 
   # Disable existing display managers
   DISPLAY_MANAGERS.each do |dm|
@@ -594,16 +638,15 @@ def phase_display
     end
   end
 
-  # Allow non-root users to start X via xinit
-  xwrapper_conf = <<~CONF
-    allowed_users=anybody
-    needs_root_rights=yes
-  CONF
-  ensure_file("/etc/X11/Xwrapper.config", xwrapper_conf, phase: phase)
-
-  # Session scripts run in place from the clone; make sure they are executable
-  SESSION_SCRIPTS.each do |script|
-    ensure_permissions(File.join(SCRIPT_DIR, script), mode: SCRIPT_MODE, phase: phase)
+  # One labwc config directory per display mode. Only the desktop has a menu.
+  DISPLAY_MODES.each do |mode|
+    dir = File.join(LABWC_CONFIG_DIR, mode)
+    locals = labwc_template_locals(settings, mode)
+    files = { LABWC_RC_FILE => CONFIG_FILE_MODE, LABWC_AUTOSTART_FILE => EXECUTABLE_MODE }
+    files[LABWC_MENU_FILE] = CONFIG_FILE_MODE if mode == DESKTOP_DISPLAY_MODE
+    files.each do |name, mode_bits|
+      ensure_file(File.join(dir, name), render_labwc_template(name, locals), mode: mode_bits, phase: phase)
+    end
   end
 
   # Firefox ESR policy: suppress first-run wizard, update checks, session restore
@@ -623,6 +666,33 @@ def phase_display
     }
   })
   ensure_file("/etc/firefox-esr/policies/policies.json", firefox_policy, phase: phase)
+end
+
+# Values that the labwc templates in etc/labwc/ use. A nil output means
+# "auto"; a nil transform means no rotation.
+def labwc_template_locals(settings, mode)
+  output = settings["display_output"]
+  rotation = settings["rotation"]
+  url = settings["url"]
+  {
+    mode: mode,
+    kiosk: mode == KIOSK_DISPLAY_MODE,
+    output: output == AUTO_DISPLAY_OUTPUT ? nil : output,
+    transform: rotation == DEFAULT_ROTATION ? nil : ROTATION_TRANSFORMS.fetch(rotation),
+    touch_matrix: TOUCH_CALIBRATION.fetch(rotation),
+    url: url,
+    health_url: "#{url.chomp('/')}#{HEALTH_CHECK_PATH}",
+    server_wait_seconds: SERVER_WAIT_SECONDS,
+    restart_delay: RESTART_DELAY_SECONDS,
+    wayvnc_config: WAYVNC_CONFIG_RELATIVE
+  }
+end
+
+# Render etc/labwc/<name>.erb. Templates escape values themselves, with
+# ERB::Util.h for XML and Shellwords.escape for shell.
+def render_labwc_template(name, locals)
+  template = File.read(File.join(LABWC_TEMPLATE_DIR, name + TEMPLATE_EXTENSION))
+  ERB.new(template, trim_mode: "-").result_with_hash(locals)
 end
 
 # -- Phase 6: systemd Services -----------------------------------------------
@@ -664,60 +734,15 @@ def phase_services(settings)
   end
 
   if setup_kiosk?
-    # When the server runs locally, the kiosk services depend on it
+    # When the server runs locally, the display sessions depend on it
     server_deps = if setup_server?
                     "After=weatherbox.service\nWants=weatherbox.service\n"
                   else
                     ""
                   end
-
-    # Kiosk display service (X + Firefox)
-    kiosk_service = <<~UNIT
-      [Unit]
-      Description=WeatherBox Kiosk Display
-      #{server_deps}Conflicts=weatherbox-mate.service
-
-      [Service]
-      Type=simple
-      User=#{KIOSK_USER}
-      Environment=HOME=/home/#{KIOSK_USER}
-      PAMName=login
-      TTYPath=/dev/tty7
-      StandardInput=tty
-      StandardOutput=journal
-      StandardError=journal
-      ExecStart=/usr/bin/xinit #{SCRIPT_DIR}/kiosk-session.sh -- :0 vt7 -keeptty -noreset
-      Restart=always
-      RestartSec=3
-
-      [Install]
-      WantedBy=graphical.target
-    UNIT
-    ensure_file("/etc/systemd/system/weatherbox-kiosk.service", kiosk_service, phase: phase)
-
-    # MATE desktop service
-    mate_service = <<~UNIT
-      [Unit]
-      Description=WeatherBox MATE Desktop
-      #{server_deps}Conflicts=weatherbox-kiosk.service
-
-      [Service]
-      Type=simple
-      User=#{KIOSK_USER}
-      Environment=HOME=/home/#{KIOSK_USER}
-      PAMName=login
-      TTYPath=/dev/tty7
-      StandardInput=tty
-      StandardOutput=journal
-      StandardError=journal
-      ExecStart=/usr/bin/xinit #{SCRIPT_DIR}/mate-session.sh -- :0 vt7 -keeptty -noreset
-      Restart=on-failure
-      RestartSec=3
-
-      [Install]
-      WantedBy=graphical.target
-    UNIT
-    ensure_file("/etc/systemd/system/weatherbox-mate.service", mate_service, phase: phase)
+    DISPLAY_MODES.each do |mode|
+      ensure_file("/etc/systemd/system/#{display_unit(mode)}", display_service(mode, server_deps), phase: phase)
+    end
   end
 
   run("systemctl daemon-reload", phase: phase)
@@ -728,10 +753,50 @@ def phase_services(settings)
   end
 
   if setup_kiosk?
-    ensure_service("weatherbox-kiosk.service", enabled: true, phase: phase)
+    ensure_service(display_unit(KIOSK_DISPLAY_MODE), enabled: true, phase: phase)
     run("systemctl set-default graphical.target", phase: phase, abort_on_fail: false)
     ok(phase, "Default target set to graphical.target")
   end
+end
+
+def display_unit(mode)
+  "weatherbox-#{mode}.service"
+end
+
+# systemd unit that runs labwc for a display mode on tty7 as the clone owner.
+# PAMName=login makes logind register a seat session and export
+# XDG_RUNTIME_DIR, which labwc needs for DRM access without a display manager.
+# logind only activates a session whose VT is in the foreground, so chvt
+# switches to tty7 first (the + runs it as root).
+def display_service(mode, server_deps)
+  other = (DISPLAY_MODES - [mode]).first
+  <<~UNIT
+    [Unit]
+    Description=WeatherBox #{mode.capitalize} Session (labwc)
+    After=systemd-user-sessions.service
+    #{server_deps}Conflicts=#{display_unit(other)}
+
+    [Service]
+    Type=simple
+    User=#{SERVICE_USER}
+    PAMName=login
+    TTYPath=/dev/#{DISPLAY_TTY}
+    TTYReset=yes
+    TTYVHangup=yes
+    TTYVTDisallocate=yes
+    StandardInput=tty
+    StandardOutput=journal
+    StandardError=journal
+    UtmpIdentifier=#{DISPLAY_TTY}
+    UtmpMode=user
+    ExecStartPre=+/usr/bin/chvt #{DISPLAY_VT}
+    ExecStart=/usr/bin/labwc -C #{File.join(LABWC_CONFIG_DIR, mode)}
+    Restart=#{DISPLAY_RESTART_POLICY.fetch(mode)}
+    RestartSec=#{RESTART_DELAY_SECONDS}
+
+    [Install]
+    WantedBy=graphical.target
+  UNIT
 end
 
 # Open the HTTP and HTTPS ports when ufw is installed and active.
@@ -810,13 +875,13 @@ def phase_verify(settings)
   end
 
   if setup_kiosk?
-    puts "  Kiosk user:        #{KIOSK_USER}"
+    puts "  Display user:      #{SERVICE_USER}"
     puts "  Kiosk URL:         #{settings['url']}"
   end
 
   services = []
   services << "weatherbox" if setup_server?
-  services << "weatherbox-kiosk" if setup_kiosk?
+  services << display_unit(KIOSK_DISPLAY_MODE) if setup_kiosk?
   puts "  Services enabled:  #{services.join(', ')}"
   puts "  Reboot schedule:   #{settings['reboot_time'] || '03:00'}"
   puts
@@ -830,8 +895,8 @@ def phase_verify(settings)
 
   if setup_kiosk?
     puts "  Manage the kiosk:"
-    puts "    sudo systemctl start|stop weatherbox-kiosk"
-    puts "    sudo #{SCRIPT_DIR}/kiosk-switch.sh kiosk|mate|status"
+    puts "    sudo systemctl start|stop #{display_unit(KIOSK_DISPLAY_MODE)}"
+    puts "    sudo #{SCRIPT_DIR}/kiosk-switch.sh #{DISPLAY_MODES.join('|')}|status"
     puts
   end
 
@@ -841,7 +906,7 @@ def phase_verify(settings)
   if setup_kiosk? && interactive?
     answer = prompt("Start kiosk display now? (Y/n)")
     if answer.nil? || answer.empty? || answer.downcase == "y"
-      run("systemctl start weatherbox-kiosk.service", phase: phase)
+      run("systemctl start #{display_unit(KIOSK_DISPLAY_MODE)}", phase: phase)
       ok(phase, "Kiosk display started")
     end
   end
@@ -858,7 +923,7 @@ def main
   phase_packages
   phase_application(settings)
   phase_logging
-  phase_display if setup_kiosk?
+  phase_display(settings) if setup_kiosk?
   phase_services(settings)
   phase_upgrades(settings)
   phase_verify(settings)

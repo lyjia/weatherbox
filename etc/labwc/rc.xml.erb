@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- Rendered by script/initial_setup.rb from setup.json. Edits are overwritten. -->
+<labwc_config>
+  <!-- Rotate touch input together with the display (labwc does not do this for mapToOutput). -->
+  <libinput>
+    <device category="touch">
+      <calibrationMatrix><%= touch_matrix %></calibrationMatrix>
+    </device>
+  </libinput>
+<% if output -%>
+  <touch mapToOutput="<%= ERB::Util.h(output) %>" />
+<% end -%>
+  <keyboard><default /></keyboard>
+  <mouse><default /></mouse>
+</labwc_config>

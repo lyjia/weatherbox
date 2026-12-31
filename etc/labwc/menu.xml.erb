@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Rendered by script/initial_setup.rb from setup.json. Edits are overwritten. -->
+<openbox_menu>
+  <menu id="root-menu" label="WeatherBox">
+    <item label="Terminal"><action name="Execute" command="foot" /></item>
+    <item label="Browser"><action name="Execute" command="firefox-esr <%= ERB::Util.h(Shellwords.escape(url)) %>" /></item>
+    <separator />
+    <item label="Exit session"><action name="Exit" /></item>
+  </menu>
+</openbox_menu>
