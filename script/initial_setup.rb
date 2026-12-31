@@ -48,6 +48,8 @@ PROJECT_DIR        = File.expand_path("..", SCRIPT_DIR)
 SETTINGS_FILE      = File.join(PROJECT_DIR, "setup.json")
 ENV_FILE           = File.join(PROJECT_DIR, ".env")
 GEMFILE_LOCK       = File.join(PROJECT_DIR, "Gemfile.lock")
+# Gemfile groups that the server does not install.
+BUNDLE_WITHOUT_GROUPS = "development test"
 ROTATION_VALUES    = %w[normal left right inverted].freeze
 MIN_RUBY_VERSION   = "3.3"
 
@@ -513,9 +515,15 @@ def phase_application(settings)
     log(phase, "WARNING: #{SERVICE_USER} cannot read #{key}. Check the permissions of its parent directories.")
   end
 
-  # Bundle install into vendor/bundle. Deployment mode is recorded in .bundle/config.
+  # Bundle install into vendor/bundle, skipping development and test gems.
+  # Both settings are recorded in .bundle/config.
   log(phase, "Running bundle install...")
-  run_in_project("#{bundle_bin} config set --local deployment true && #{bundle_bin} install", phase: phase)
+  run_in_project(
+    "#{bundle_bin} config set --local deployment true && " \
+    "#{bundle_bin} config set --local without \"#{BUNDLE_WITHOUT_GROUPS}\" && " \
+    "#{bundle_bin} install",
+    phase: phase
+  )
   ok(phase, "Bundle install complete")
 
   # Generate SECRET_KEY_BASE if not present

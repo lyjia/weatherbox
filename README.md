@@ -189,7 +189,7 @@ The application serves both the backend API and the frontend from a single Puma 
 - Runs in place from the git clone that contains it. Nothing is copied elsewhere.
 - Pulls the latest code first, as the clone's owner, so that git uses that account's SSH key (for example, a GitHub deploy key). Pass `--pull=no` to skip the pull. If the pull fails, setup continues with the code already present.
 - Runs the service as the clone's owner, with the `CAP_NET_BIND_SERVICE` capability so that it can bind ports 80 and 443. The clone must belong to a login account, not root.
-- Installs gems into `vendor/bundle` (Bundler deployment mode), prepares the database, and precompiles assets.
+- Installs gems into `vendor/bundle` (Bundler deployment mode, without the `development` and `test` groups), prepares the database, and precompiles assets.
 - Starts Puma with TLS: HTTPS on port 443, and plain HTTP on port 80, which redirects to HTTPS. Requests from the machine itself (loopback) are served over plain HTTP instead.
 - Opens both ports in `ufw` if it is active.
 
