@@ -1,7 +1,9 @@
 #!/bin/sh
 # WeatherBox labwc autostart (<%= mode %> session).
 # Rendered by script/initial_setup.rb from setup.json. Edits are overwritten.
-# labwc runs this file with sh (not bash) after startup, with WAYLAND_DISPLAY set.
+# labwc runs this file with sh (not bash) after startup, with WAYLAND_DISPLAY
+# and LABWC_PID set. Background loops below stop once that compositor is gone,
+# so a restarted session never competes with leftovers from the previous one.
 set -u
 <% if transform -%>
 
@@ -15,24 +17,15 @@ OUTPUT=$(wlr-randr --json | jq -r '.[0].name')
 wlr-randr --output "$OUTPUT" --transform <%= transform %>
 <% end -%>
 
-# Remote viewing. Restart wayvnc whenever it exits, for example after an
-# output is unplugged and plugged back in.
-( while true; do wayvnc --config "$HOME/<%= wayvnc_config %>"; sleep <%= restart_delay %>; done ) &
-<% if kiosk -%>
-
-# Wait for the server to become healthy (-k: it may use a private CA), then
-# run Firefox fullscreen, restarting it whenever it exits.
+# Remote viewing. Restart wayvnc whenever it exits (for example after an output
+# is unplugged and plugged back in) for as long as this compositor is running.
 (
-    for _ in $(seq <%= server_wait_seconds %>); do
-        curl -sfk <%= Shellwords.escape(health_url) %> > /dev/null && break
-        sleep 1
-    done
-    while true; do
-        firefox-esr --kiosk <%= Shellwords.escape(url) %>
+    while kill -0 "$LABWC_PID" 2> /dev/null; do
+        wayvnc --config "$HOME/<%= wayvnc_config %>"
         sleep <%= restart_delay %>
     done
 ) &
-<% else -%>
+<% unless kiosk -%>
 
 waybar &
 <% end -%>

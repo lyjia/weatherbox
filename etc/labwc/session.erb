@@ -1,0 +1,14 @@
+#!/bin/sh
+# WeatherBox kiosk primary client.
+# Rendered by script/initial_setup.rb from setup.json. Edits are overwritten.
+# labwc runs this through -S and terminates when it exits, so when Firefox
+# exits or crashes the whole session restarts under systemd.
+set -u
+
+# Wait for the server to become healthy (-k: it may use a private CA).
+for _ in $(seq <%= server_wait_seconds %>); do
+    curl -sfk <%= Shellwords.escape(health_url) %> > /dev/null && break
+    sleep 1
+done
+
+exec firefox-esr --kiosk <%= Shellwords.escape(url) %>

@@ -137,6 +137,8 @@ LABWC_CONFIG_DIR      = File.join(ETC_DIR, "labwc")
 LABWC_RC_FILE         = "rc.xml"
 LABWC_AUTOSTART_FILE  = "autostart"
 LABWC_MENU_FILE       = "menu.xml"
+# Kiosk primary client script, run through labwc -S so the compositor exits with it.
+LABWC_SESSION_FILE    = "session"
 TEMPLATE_EXTENSION    = ".erb"
 
 # wayvnc config, relative to the session user's home directory. It holds the
@@ -680,6 +682,7 @@ def phase_display(settings)
     locals = labwc_template_locals(settings, mode)
     files = { LABWC_RC_FILE => CONFIG_FILE_MODE, LABWC_AUTOSTART_FILE => EXECUTABLE_MODE }
     files[LABWC_MENU_FILE] = CONFIG_FILE_MODE if mode == DESKTOP_DISPLAY_MODE
+    files[LABWC_SESSION_FILE] = EXECUTABLE_MODE if mode == KIOSK_DISPLAY_MODE
     files.each do |name, mode_bits|
       ensure_file(File.join(dir, name), render_labwc_template(name, locals), mode: mode_bits, phase: phase)
     end
@@ -834,6 +837,13 @@ def phase_services(settings)
   end
 end
 
+# labwc -S argument for the kiosk: the rendered session script.
+def session_option(mode)
+  return "" unless mode == KIOSK_DISPLAY_MODE
+
+  " -S #{File.join(LABWC_CONFIG_DIR, mode, LABWC_SESSION_FILE)}"
+end
+
 def display_unit(mode)
   "weatherbox-#{mode}.service"
 end
@@ -843,12 +853,20 @@ end
 # XDG_RUNTIME_DIR, which labwc needs for DRM access without a display manager.
 # logind only activates a session whose VT is in the foreground, so chvt
 # switches to tty7 first (the + runs it as root).
+#
+# PAMName=login moves labwc into a logind session scope, outside the unit's
+# cgroup, so systemd cannot kill the session's children on stop. The session
+# therefore supervises itself: in kiosk mode Firefox is labwc's primary client
+# (-S), so labwc exits when Firefox exits and systemd restarts the whole unit;
+# the autostart loops check LABWC_PID and end when their compositor is gone.
+# StartLimitIntervalSec=0 keeps systemd restarting a kiosk that crashes often.
 def display_service(mode, server_deps)
   other = (DISPLAY_MODES - [mode]).first
   <<~UNIT
     [Unit]
     Description=WeatherBox #{mode.capitalize} Session (labwc)
     After=systemd-user-sessions.service
+    StartLimitIntervalSec=0
     #{server_deps}Conflicts=#{display_unit(other)}
 
     [Service]
@@ -865,7 +883,7 @@ def display_service(mode, server_deps)
     UtmpIdentifier=#{DISPLAY_TTY}
     UtmpMode=user
     ExecStartPre=+/usr/bin/chvt #{DISPLAY_VT}
-    ExecStart=/usr/bin/labwc -C #{File.join(LABWC_CONFIG_DIR, mode)}
+    ExecStart=/usr/bin/labwc -C #{File.join(LABWC_CONFIG_DIR, mode)}#{session_option(mode)}
     Restart=#{DISPLAY_RESTART_POLICY.fetch(mode)}
     RestartSec=#{RESTART_DELAY_SECONDS}
 

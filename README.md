@@ -259,7 +259,7 @@ The script is idempotent and safe to re-run. A kiosk-only device that opens a re
 - The display runs the [labwc](https://labwc.github.io/) Wayland compositor, started by systemd on `tty7` as the clone owner. No display manager is used; the script disables any that are installed.
 - The script adds the clone owner to the `video`, `render`, and `input` groups, for access to the GPU, the touchscreen, and the keyboard.
 - There are two sessions, each a systemd unit with its own labwc configuration under `/etc/weatherbox/labwc/<mode>/`, rendered from the templates in `etc/labwc/`:
-    - **Kiosk** (`weatherbox-kiosk`): Firefox ESR in kiosk mode, restarted whenever it exits. Enabled at boot.
+    - **Kiosk** (`weatherbox-kiosk`): Firefox ESR in kiosk mode as labwc's primary client (`labwc -S`). If Firefox exits or crashes, the compositor exits with it and systemd restarts the whole session. Enabled at boot.
     - **Desktop** (`weatherbox-desktop`): a maintenance session with a panel (Waybar) and a right-click menu with a terminal (foot), a browser, and **Exit session**.
 - The sessions conflict with each other, so only one runs at a time. Switch between them with `script/kiosk-switch.sh kiosk|desktop|status`.
 - The display stays on. Nothing in the session blanks the screen or turns it off when idle.
