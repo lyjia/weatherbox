@@ -144,6 +144,10 @@ TEMPLATE_EXTENSION    = ".erb"
 # wayvnc config, relative to the session user's home directory. It holds the
 # VNC password, so only its owner may read it.
 WAYVNC_CONFIG_RELATIVE = ".config/wayvnc/config"
+# Raspberry Pi OS ships wayvnc with system services that bind port 5900 and
+# attach to the active session (the raspi-config VNC feature). They conflict
+# with the per-session wayvnc configured here, so they are disabled.
+STOCK_WAYVNC_UNITS     = %w[wayvnc.service wayvnc-control.service].freeze
 WAYVNC_CONFIG_MODE     = 0o600
 DEFAULT_VNC_ADDRESS    = "0.0.0.0"
 DEFAULT_VNC_PORT       = 5900
@@ -831,9 +835,25 @@ def phase_services(settings)
   configure_firewall(settings, phase)
 
   if setup_kiosk?
+    disable_stock_wayvnc(phase)
     ensure_service(display_unit(KIOSK_DISPLAY_MODE), enabled: true, phase: phase)
     run("systemctl set-default graphical.target", phase: phase, abort_on_fail: false)
     ok(phase, "Default target set to graphical.target")
+  end
+end
+
+# Stop and disable the distribution's wayvnc services where they exist, so that
+# the per-session wayvnc can bind its port.
+def disable_stock_wayvnc(phase)
+  STOCK_WAYVNC_UNITS.each do |unit|
+    next unless system("systemctl cat #{unit} > /dev/null 2>&1")
+
+    if service_enabled?(unit) || service_active?(unit)
+      run("systemctl disable --now #{unit}", phase: phase, abort_on_fail: false)
+      ok(phase, "Disabled stock #{unit}")
+    else
+      skip(phase, "Stock #{unit} already disabled")
+    end
   end
 end
 

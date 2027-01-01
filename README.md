@@ -269,6 +269,8 @@ The script is idempotent and safe to re-run. A kiosk-only device that opens a re
 
 **Remote viewing (VNC):** Each session runs [wayvnc](https://github.com/any1/wayvnc), which shares the live display on `vnc_address`:`vnc_port` (by default, all addresses on port 5900). The script writes its configuration to `~/.config/wayvnc/config` for the clone owner, with mode `0600`, and opens `vnc_port` in `ufw` if it is active. Clients sign in with `vnc_username` and `vnc_password`.
 
+Raspberry Pi OS ships wayvnc with its own system services (`wayvnc.service` and `wayvnc-control.service`, the VNC feature behind `raspi-config`), which bind port 5900 and use Pi account logins. The script stops and disables them so that the per-session wayvnc can use the port and the settings above. Turning VNC back on in `raspi-config` re-enables them and conflicts with this setup.
+
 - **TigerVNC and Remmina** connect with TLS (VeNCrypt), using the TLS certificate and key above. Make the client trust your CA.
 - **RealVNC Viewer and other legacy clients** use plain VNC password authentication, which wayvnc allows only through its `allow_broken_crypto` option. That option needs wayvnc 0.10.0 or later. Raspberry Pi OS Trixie ships wayvnc 0.10.2, so legacy clients work there. Debian 13 ships wayvnc 0.9.1, so on plain Debian the script leaves the option out and legacy clients cannot connect. After upgrading wayvnc, re-run the script to enable it. Legacy VNC authentication uses only the first 8 characters of the password and does not encrypt the session, so use it only on a trusted network.
 
